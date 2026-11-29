@@ -1,0 +1,43 @@
+# Optional Blueprint for the mid-plane gateway.
+# Free compute only. Do not add a disk, Postgres, or a paid plan.
+# Secrets are not stored in this file; set them in the Render dashboard
+# or via the API (MIDPLANE_API_TOKEN, MIDPLANE_USER_TOKEN, MIDPLANE_KEY_PEPPER).
+
+services:
+  - type: web
+    name: dejavu-midplane-gateway
+    runtime: python
+    plan: free
+    region: oregon
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: python -m pip install .
+    startCommand: python -m midplane.gateway.public
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: MIDPLANE_MODEL_PROVIDER
+        value: fake
+      - key: MIDPLANE_HOST
+        value: "0.0.0.0"
+      - key: MIDPLANE_SEED_DEV_KEY
+        value: "0"
+      - key: MIDPLANE_RETRIEVAL
+        value: "0"
+      - key: MIDPLANE_APPROVALS
+        value: "0"
+      - key: MIDPLANE_NODEOS
+        value: "0"
+      - key: MIDPLANE_TRAIN_CLEARANCE_TRACES
+        value: "0"
+      - key: MIDPLANE_DATABASE_URL
+        value: sqlite:////tmp/midplane.sqlite
+      - key: MIDPLANE_API_TOKEN
+        sync: false
+      - key: MIDPLANE_USER_TOKEN
+        sync: false
+      - key: MIDPLANE_KEY_PEPPER
+        sync: false

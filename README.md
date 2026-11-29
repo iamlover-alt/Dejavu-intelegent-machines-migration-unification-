@@ -35,6 +35,14 @@ docker compose up --build
 
 The same start is `sh scripts/dev-up.sh`. The contract and the iOS checklist are in [docs/api/gateway-v0.md](docs/api/gateway-v0.md). `GET /healthz` needs no key. Other `/v1` routes use the bearer key from the seed line `dev api key:`.
 
+On a shared or hosted process, start the public wrapper so `/docs`, `/redoc`, and `/openapi.json` also require a key, and so the phone-friendly UI at `/app` is available:
+
+```bash
+python -m midplane.gateway.public
+```
+
+Sign in at `/app` by pasting a bearer token. The server stores it in an HttpOnly, Secure (on HTTPS), SameSite=Strict cookie. It is not written to sessionStorage. `render.yaml` describes a free Render web service; SQLite on the instance is ephemeral and resets when the service sleeps or is redeployed.
+
 Export scored episodes for training (SQLite by default, or `DATABASE_URL`):
 
 ```bash
