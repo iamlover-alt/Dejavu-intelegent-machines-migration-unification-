@@ -81,7 +81,7 @@ final class ViewModelTests: XCTestCase {
     func testRunDetailCollectsNodeEventsThenEpisode() async throws {
         let client = MockMidplaneClient()
         let created = try await client.createRun(
-            .init(taskType: .codeReview, input: .init(diff: "+print(\"ok\")\n"))
+            .init(taskType: "code_review", input: .init(diff: "+print(\"ok\")\n"))
         )
         var actions: [RunDetailAction] = []
         for await action in RunDetailLoader.load(runID: created.runId, client: client) {
@@ -175,7 +175,7 @@ final class ViewModelTests: XCTestCase {
     func testEpisodeDetailShowsTheRecordedFields() async throws {
         let client = MockMidplaneClient()
         let created = try await client.createRun(
-            .init(taskType: .codeReview, input: .init(diff: "+print(\"ok\")\n"))
+            .init(taskType: "code_review", input: .init(diff: "+print(\"ok\")\n"))
         )
         for try await _ in await client.runEvents(id: created.runId, lastEventID: nil) {}
         let actions = await EpisodeDetailLoader.load(id: created.runId, client: client)
@@ -184,6 +184,8 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(state.source, "app")
         XCTAssertEqual(state.outcome, "success")
         XCTAssertEqual(state.qualityScore, "0.5")
+        XCTAssertEqual(state.scoreVersion, "heuristic-v0")
+        XCTAssertEqual(state.createdAt, "2026-11-25T00:00:00.000000Z")
         XCTAssertEqual(state.latencyMS, 1280)
         XCTAssertTrue(state.outputs?.contains("findings") == true)
         XCTAssertTrue(state.cost?.contains("total_usd") == true)
