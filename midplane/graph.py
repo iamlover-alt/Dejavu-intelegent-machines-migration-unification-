@@ -700,12 +700,10 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         return update
 
     def review_or_retrieve(state: MidPlaneState) -> str:
-        if state.get("error"):
-            return "episode_writer"
-        steps = (state.get("plan") or {}).get("steps") or []
-        if steps and steps[0] == "schema_agent":
-            return "schema_agent"
-        return "retrieve_context"
+        destination = review_or_write(state)
+        if destination == "code_review":
+            return "retrieve_context"
+        return destination
 
     graph = StateGraph(MidPlaneState)
     graph.add_node("supervisor", supervisor)
