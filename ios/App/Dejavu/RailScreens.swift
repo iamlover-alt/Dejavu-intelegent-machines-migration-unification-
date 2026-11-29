@@ -857,8 +857,12 @@ private func railActivityTitle(_ type: Components.Schemas.ActivityType) -> Strin
 
 private func railDate(_ date: Date?) -> String? {
     guard let date else { return nil }
-    let zone = TimeZone(secondsFromGMT: 0) ?? .gmt
-    return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).timeZone(zone))
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .none
+    return formatter.string(from: date)
 }
 
 private func railDeviceName() -> String {
