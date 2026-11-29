@@ -124,6 +124,7 @@ class SchemaAgentWrites(TypedDict):
     trace: list
     outcome: str | None
     error: str | None
+    retrieval: dict
 
 
 class EpisodeWriterReads(TypedDict):

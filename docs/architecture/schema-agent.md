@@ -77,6 +77,12 @@ A strategy has steps, the schema each step uses, the data that moves between two
 
 The output object matches `schema_agent.result`: `agent`, `agent_version`, `prompt_ref`, `prompt_version`, `goal`, `summary`, `schemas`, `connectors`, `excluded_connectors`, `strategies`.
 
+## Retrieval
+
+`MIDPLANE_RETRIEVAL` defaults to off. The worker then calls the tools and writes the episode exactly as it does with retrieval unset.
+
+When the flag is `1`, `true`, `yes`, or `on`, the node loads documents through `SchemaDocumentLoader` into a `SchemaConnectorStore` before the model call. The loader covers every schema-registry entry and every connector-registry row. The store uses the local hashed embedder. The node keeps the top 5 schema hits and the top 5 connector hits, puts that text in front of the prompt, and records the doc ids on the `schema_agent` episode event and on a `schema_retrieval` decision trace. The tool results still come from the registries, not from the retrieved text. The graph edges stay `supervisor` → `router` → `schema_agent` → `episode_writer`. `retrieve_context` remains the code-review insertion.
+
 ## Tests
 
-`tests/test_schema_agent.py` checks lookup and search, registry drift against `openapi/midplane-v0.yaml` and the episode migrations, connector filtering, the trading exclusion, plan diversity and schema references, routing, the episode row, and `POST /v1/runs`. The OpenAPI drift test in `tests/test_gateway.py` still compares `openapi/midplane-v0.yaml` to the served schema. Regenerate that file with `python -m midplane.gateway.export_openapi` after a contract change.
+`tests/test_schema_agent.py` checks lookup and search, registry drift against `openapi/midplane-v0.yaml` and the episode migrations, connector filtering, the trading exclusion, plan diversity and schema references, routing, the episode row, and `POST /v1/runs`. `tests/test_schema_retrieval.py` checks the registry loader, flag-on retrieval, flag-off parity, and the recorded doc ids. The OpenAPI drift test in `tests/test_gateway.py` still compares `openapi/midplane-v0.yaml` to the served schema. Regenerate that file with `python -m midplane.gateway.export_openapi` after a contract change.

@@ -1,7 +1,9 @@
 """LangGraph path: supervisor -> router -> code_review | schema_agent -> episode_writer.
 
 ``MIDPLANE_RETRIEVAL=1`` inserts ``retrieve_context`` between the router and
-code_review. The default is off, so the slice edges stay as written here.
+code_review, and makes ``schema_agent`` pull schema and connector documents
+before it answers. The default is off, so those edges and that prompt stay
+as written here.
 
 RECONCILE with langgraph_nodes_pseudocode.py if node behavior differs.
 Checkpoints use LangGraph's in-memory saver so this slice runs without a
@@ -39,6 +41,13 @@ from midplane.retrieval.chain import (
     retrieval_prefix,
 )
 from midplane.retrieval.episodes import EpisodeMemoryStore
+from midplane.retrieval.schema_store import (
+    SCHEMA_AGENT_TOP_K,
+    SchemaConnectorStore,
+    SchemaDocumentLoader,
+    registry_context_prefix,
+    retrieve_schema_and_connector_docs,
+)
 from midplane.retrieval.traces import DecisionTraceStore
 from midplane.routing import (
     CostLatencyRoutingPolicy,
@@ -185,10 +194,34 @@ def write_episode(state: MidPlaneState) -> str:
 
 
 def retrieval_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
-    """The graph calls retrieve_context only when this is on. Default is off."""
+    """Retrieval stays off unless this is on.
+
+    When it is on, code review runs ``retrieve_context`` and the schema agent
+    loads registry documents before it answers. The default is off.
+    """
 
     source = os.environ if env is None else env
     return source.get("MIDPLANE_RETRIEVAL", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _registry_schema_store(deps: GraphDeps) -> SchemaConnectorStore:
+    """Schema and connector documents from the registries.
+
+    The index stays in memory so it does not share the pgvector rows the
+    built-in HTTP loader writes under the same store name.
+    """
+
+    if deps.schema_documents is None:
+        from midplane.retrieval.embedder import HashedNgramEmbedder
+        from midplane.retrieval.index import InMemoryVectorIndex
+
+        embedder = HashedNgramEmbedder()
+        deps.schema_documents = SchemaConnectorStore(
+            loader=SchemaDocumentLoader(),
+            embedder=embedder,
+            index=InMemoryVectorIndex(embedder.dimension),
+        )
+    return deps.schema_documents
 
 
 def _store_url(store: EpisodeStore) -> str | None:
@@ -217,6 +250,8 @@ class GraphDeps:
     decision_traces: DecisionTraceStore | None = None
     retrieval_chain: RetrievalChain | None = None
     retrieval_steps: tuple[ChainStep, ...] = ()
+    schema_documents: SchemaConnectorStore | None = None
+    schema_retrieval_top_k: int = SCHEMA_AGENT_TOP_K
 
 
 @dataclass
@@ -440,6 +475,8 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         constraints = ConnectorConstraints.from_mapping(task.get("constraints"))
         attempts: list[dict] = []
         cost = _empty_cost()
+        retrieved_ids: list[str] | None = None
+        retrieval_update: dict = {}
         if not goal:
             update = {
                 "error": "schema_agent requires a goal",
@@ -451,18 +488,70 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             update.update(_timing("schema_agent", started, state, model_attempts=attempts, cost=cost))
             return update
         prompt = render_schema_agent_prompt(goal=goal, constraints=constraints.to_dict())
+        if deps.retrieval_enabled:
+            hits = retrieve_schema_and_connector_docs(
+                _registry_schema_store(deps),
+                goal,
+                top_k=deps.schema_retrieval_top_k,
+            )
+            retrieved_ids = [hit.doc_id for hit in hits]
+            retrieval_update = {
+                "retrieval": {
+                    "doc_ids": list(retrieved_ids),
+                    "hits": [
+                        {
+                            "doc_id": hit.doc_id,
+                            "store": hit.store,
+                            "kind": hit.metadata.get("kind"),
+                            "score": hit.score,
+                            "text": hit.text[:300],
+                        }
+                        for hit in hits
+                    ],
+                }
+            }
+            prompt = registry_context_prefix(hits) + prompt
+            if deps.decision_traces is not None:
+                deps.decision_traces.record(
+                    agent="schema_agent",
+                    run_id=str(state.get("run_id") or ""),
+                    episode_id=str(state.get("run_id") or ""),
+                    decision_point="schema_retrieval",
+                    options=retrieved_ids,
+                    choice=retrieved_ids[0] if retrieved_ids else "",
+                    rationale=(
+                        "retrieved schema and connector documents before answering: "
+                        + ", ".join(retrieved_ids)
+                    ),
+                    outcome="unknown",
+                )
         primary = route.get("primary")
         fallback = route.get("fallback")
-        if not primary:
-            update = {
-                "error": "router did not select a model",
-                "outcome": "error",
-                "output": {},
-                "cost": cost,
-                "tool_calls": [],
-            }
-            update.update(_timing("schema_agent", started, state, model_attempts=attempts, cost=cost))
+
+        def _finish(update: dict) -> dict:
+            if retrieved_ids is not None:
+                update.update(retrieval_update)
+            timing_fields: dict = {"model_attempts": attempts, "cost": cost}
+            if attempts:
+                timing_fields["tokens"] = {
+                    "input_tokens": cost["input_tokens"],
+                    "output_tokens": cost["output_tokens"],
+                }
+            if retrieved_ids is not None:
+                timing_fields["retrieved_doc_ids"] = list(retrieved_ids)
+            update.update(_timing("schema_agent", started, state, **timing_fields))
             return update
+
+        if not primary:
+            return _finish(
+                {
+                    "error": "router did not select a model",
+                    "outcome": "error",
+                    "output": {},
+                    "cost": cost,
+                    "tool_calls": [],
+                }
+            )
 
         def _absorb(model_id: str, role: str) -> bool:
             nonlocal cost
@@ -492,20 +581,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             update["outcome"] = "success"
             update["output"] = result.to_dict()
             update["tool_calls"] = tool_calls
-        update.update(
-            _timing(
-                "schema_agent",
-                started,
-                state,
-                model_attempts=attempts,
-                tokens={
-                    "input_tokens": cost["input_tokens"],
-                    "output_tokens": cost["output_tokens"],
-                },
-                cost=cost,
-            )
-        )
-        return update
+        return _finish(update)
 
     def episode_writer(state: MidPlaneState) -> dict:
         started = time.perf_counter()
@@ -679,6 +755,8 @@ def _start_run(
     decision_traces: DecisionTraceStore | None,
     retrieval_chain: RetrievalChain | None,
     retrieval_steps: tuple[ChainStep, ...] | None,
+    schema_documents: SchemaConnectorStore | None,
+    schema_retrieval_top_k: int | None,
 ):
     resolved_run_id = run_id or str(uuid.uuid4())
     resolved_thread_id = thread_id or resolved_run_id
@@ -697,8 +775,6 @@ def _start_run(
         trace_url = url if url and not url.endswith(":memory:") else "sqlite:///:memory:"
         traces = DecisionTraceStore(trace_url)
     if enabled and chain is None:
-        from midplane.retrieval.schema_store import SchemaConnectorStore
-
         schema = SchemaConnectorStore(database_url=_store_url(resolved_store))
         chain = RetrievalChain(
             stores={"episodes": memory, "schema": schema, "traces": traces},
@@ -720,6 +796,8 @@ def _start_run(
         decision_traces=traces,
         retrieval_chain=chain,
         retrieval_steps=steps,
+        schema_documents=schema_documents,
+        schema_retrieval_top_k=SCHEMA_AGENT_TOP_K if schema_retrieval_top_k is None else schema_retrieval_top_k,
     )
     graph = build_graph(deps, checkpointer=checkpointer)
     incoming = initial_state(
@@ -772,6 +850,8 @@ def run_review(
     decision_traces: DecisionTraceStore | None = None,
     retrieval_chain: RetrievalChain | None = None,
     retrieval_steps: tuple[ChainStep, ...] | None = None,
+    schema_documents: SchemaConnectorStore | None = None,
+    schema_retrieval_top_k: int | None = None,
 ) -> RunResult:
     deps, graph, incoming, config, resolved_run_id, resolved_thread_id = _start_run(
         diff,
@@ -794,6 +874,8 @@ def run_review(
         decision_traces=decision_traces,
         retrieval_chain=retrieval_chain,
         retrieval_steps=retrieval_steps,
+        schema_documents=schema_documents,
+        schema_retrieval_top_k=schema_retrieval_top_k,
     )
     final = graph.invoke(incoming, config=config)
     return _result_from_state(deps, graph, final, resolved_run_id, resolved_thread_id)
@@ -821,6 +903,8 @@ def stream_review(
     decision_traces: DecisionTraceStore | None = None,
     retrieval_chain: RetrievalChain | None = None,
     retrieval_steps: tuple[ChainStep, ...] | None = None,
+    schema_documents: SchemaConnectorStore | None = None,
+    schema_retrieval_top_k: int | None = None,
 ):
     """Yield one event per finished node, then a terminal event with the episode.
 
@@ -849,6 +933,8 @@ def stream_review(
         decision_traces=decision_traces,
         retrieval_chain=retrieval_chain,
         retrieval_steps=retrieval_steps,
+        schema_documents=schema_documents,
+        schema_retrieval_top_k=schema_retrieval_top_k,
     )
     for update in graph.stream(incoming, config=config, stream_mode="updates"):
         if not isinstance(update, dict):

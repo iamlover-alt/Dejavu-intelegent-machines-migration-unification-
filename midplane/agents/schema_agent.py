@@ -184,8 +184,18 @@ def run_schema_agent(
     budget=None,
     checkpointer=None,
     scorer=None,
+    retrieval_enabled: bool | None = None,
+    decision_traces=None,
+    schema_documents=None,
+    schema_retrieval_top_k: int | None = None,
 ):
-    """Run the schema agent on the mid-plane graph and write one episode."""
+    """Run the schema agent on the mid-plane graph and write one episode.
+
+    ``retrieval_enabled`` follows ``MIDPLANE_RETRIEVAL`` when it is left unset.
+    The default is off, and the tools, prompt, and episode match a run that
+    does not retrieve. When it is on, the node loads schema and connector
+    documents before the model call and records their ids.
+    """
 
     from midplane.graph import run_review
 
@@ -206,4 +216,8 @@ def run_schema_agent(
         budget=budget,
         checkpointer=checkpointer,
         scorer=scorer,
+        retrieval_enabled=retrieval_enabled,
+        decision_traces=decision_traces,
+        schema_documents=schema_documents,
+        schema_retrieval_top_k=schema_retrieval_top_k,
     )
