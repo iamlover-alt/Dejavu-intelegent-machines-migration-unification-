@@ -24,6 +24,8 @@ def gateway_app(tmp_path):
     app.state.gateway.close()
     app.state.episodes.close()
     app.state.retrieval.close()
+    app.state.ops.close()
+    app.state.approvals.close()
 
 
 @pytest.fixture
@@ -332,6 +334,8 @@ def test_rate_limit(tmp_path):
     app.state.gateway.close()
     app.state.episodes.close()
     app.state.retrieval.close()
+    app.state.ops.close()
+    app.state.approvals.close()
 
 
 def test_trading_paths_are_absent(client: TestClient, gateway_app):
@@ -345,6 +349,9 @@ def test_openapi_has_no_trading_paths(gateway_app):
     paths = gateway_app.openapi()["paths"]
     assert set(paths) == {
         "/healthz",
+        "/v1/health",
+        "/v1/ready",
+        "/v1/health/graph",
         "/v1/runs",
         "/v1/runs/{run_id}",
         "/v1/runs/{run_id}/events",
@@ -352,7 +359,16 @@ def test_openapi_has_no_trading_paths(gateway_app):
         "/v1/episodes/{episode_id}",
         "/v1/agents",
         "/v1/retrieve",
+        "/v1/approvals",
+        "/v1/approvals/{approval_id}",
+        "/v1/approvals/{approval_id}/decision",
+        "/v1/events",
     }
+    audiences = {path: item.get("x-audience") for path, item in paths.items()}
+    assert audiences["/v1/health"] == "client"
+    assert audiences["/v1/approvals"] == "client"
+    assert audiences["/v1/retrieve"] == "internal"
+    assert audiences["/v1/events"] == "internal"
     assert all("broker" not in path and "trading" not in path for path in paths)
 
 

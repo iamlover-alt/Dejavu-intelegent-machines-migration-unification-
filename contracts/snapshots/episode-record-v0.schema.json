@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.midplane.local/episode-record/v0",
+  "title": "EpisodeRecord",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "source",
+    "inputs",
+    "plan",
+    "tool_calls",
+    "model_choices",
+    "outputs",
+    "cost",
+    "latency_ms",
+    "outcome",
+    "quality_score",
+    "trace",
+    "score_version",
+    "created_at"
+  ],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "x-audience": "client"
+    },
+    "source": {
+      "type": "string",
+      "x-audience": "client",
+      "enum": [
+        "dev_guild",
+        "trading",
+        "app"
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "x-audience": "client"
+    },
+    "plan": {
+      "type": "object",
+      "x-audience": "client"
+    },
+    "tool_calls": {
+      "type": "array",
+      "x-audience": "client"
+    },
+    "model_choices": {
+      "type": "array",
+      "x-audience": "client"
+    },
+    "outputs": {
+      "type": "object",
+      "x-audience": "client"
+    },
+    "cost": {
+      "type": "object",
+      "x-audience": "client"
+    },
+    "latency_ms": {
+      "type": "integer",
+      "x-audience": "client"
+    },
+    "outcome": {
+      "type": "string",
+      "x-audience": "client",
+      "enum": [
+        "success",
+        "error"
+      ]
+    },
+    "quality_score": {
+      "type": "number",
+      "x-audience": "client"
+    },
+    "trace": {
+      "type": "array",
+      "x-audience": "client"
+    },
+    "score_version": {
+      "type": "string",
+      "x-audience": "client"
+    },
+    "created_at": {
+      "type": "string",
+      "x-audience": "client"
+    }
+  }
+}

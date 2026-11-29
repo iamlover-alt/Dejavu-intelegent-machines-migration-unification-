@@ -32,7 +32,7 @@ python -m midplane.gateway.seed
 python -m midplane.gateway
 ```
 
-`GET /healthz` does not use the key. Every `/v1` route does: `Authorization: Bearer <token>`.
+`GET /healthz`, `GET /v1/health`, `GET /v1/ready`, and `GET /v1/health/graph` do not use the key. Every other `/v1` route does: `Authorization: Bearer <token>`.
 
 Mint and revoke keys yourself:
 
@@ -46,11 +46,18 @@ python -m midplane.gateway.keys revoke --key-id key_...
 | Method and path | Auth | Behavior |
 | --- | --- | --- |
 | `GET /healthz` | none | `{"status": "ok"}` |
-| `POST /v1/runs` | bearer | Body `{task_type?, agent?, input, client_ref?}`. `task_type` is `code_review` or `schema_agent`. `agent` may be `schema-agent` instead of `task_type`. A review requires `input.diff`. A schema run requires `input.goal`. Response `{run_id, status}` with status `queued`. |
+| `GET /v1/health` | none | Liveness. Same body as `/healthz`. Client audience. |
+| `GET /v1/ready` | none | Readiness. 200 when the graph, stores, and registries pass. 503 otherwise. Internal audience. |
+| `GET /v1/health/graph` | none | Registered nodes, route sequences, and the episode trace fields. Internal audience. |
+| `POST /v1/runs` | bearer | Body `{task_type?, agent?, input, client_ref?}`. `task_type` is an open enum. Known values are `code_review`, `schema_agent`, and `clearance`. `agent` may be `schema-agent` instead of `task_type`. A review requires `input.diff`. A schema run requires `input.goal`. A clearance run requires `input.brief` and 1 to 8 known `input.agent_ids`. Response `{run_id, status}` with status `queued`. |
+| `GET /v1/approvals` | bearer | Pending gated steps when `MIDPLANE_APPROVALS` is on. Client audience. 404 `approvals_disabled` when the flag is off. |
+| `GET /v1/approvals/{approval_id}` | bearer | One gated step. |
+| `POST /v1/approvals/{approval_id}/decision` | bearer plus owner credential | Body `{decision, reason?, digest?}`. Fails closed without an owner verifier. Does not execute the step. |
+| `GET /v1/events` | bearer | Ops outbox after a cursor. Internal audience. Does not call Rail. |
 | `GET /v1/runs/{run_id}` | bearer | `queued`, `running`, `succeeded`, or `failed`, plus `result`, `episode_id`, and `error`. |
 | `GET /v1/runs/{run_id}/events` | bearer | `text/event-stream`. Frames are `run.started`, `node.started`, `node.completed`, `run.completed`, and `run.failed`. |
 | `GET /v1/episodes/{episode_id}` | bearer | The persisted episode, including `trace` and `quality_score`. |
-| `GET /v1/agents` | bearer | Static roster: name, title, status. Includes `schema-agent`. |
+| `GET /v1/agents` | bearer | Roster rows with stable `id`, `name`, `title`, `kind`, and `status`. `kind` is an open string. Includes `schema-agent`. |
 | `POST /v1/retrieve` | bearer | Body `{store, query, filters?, top_k?, chain?}`. `store` is `episodes`, `schema`, `traces`, or `chain`. Episode and trace hits are limited to the API key's client. The call does not invoke a model. See [retrieval](../architecture/retrieval.md). |
 
 A key is scoped to its client id. `ios-dev` cannot read a run created by another client. The response is `404`, so the other client's ids are not confirmed.

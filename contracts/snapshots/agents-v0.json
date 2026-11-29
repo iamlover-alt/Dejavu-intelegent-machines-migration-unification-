@@ -1,0 +1,79 @@
+[
+  {
+    "id": "bot-builder",
+    "name": "bot-builder",
+    "kind": "surface",
+    "status": "active",
+    "title": "Bot Builder"
+  },
+  {
+    "id": "storefront",
+    "name": "storefront",
+    "kind": "surface",
+    "status": "active",
+    "title": "Storefront"
+  },
+  {
+    "id": "front-desk",
+    "name": "front-desk",
+    "kind": "surface",
+    "status": "active",
+    "title": "Front Desk"
+  },
+  {
+    "id": "grok-bot",
+    "name": "grok-bot",
+    "kind": "surface",
+    "status": "active",
+    "title": "Grok Bot"
+  },
+  {
+    "id": "money-desk",
+    "name": "money-desk",
+    "kind": "surface",
+    "status": "active",
+    "title": "Money Desk"
+  },
+  {
+    "id": "skeptic-lab",
+    "name": "skeptic-lab",
+    "kind": "surface",
+    "status": "active",
+    "title": "Skeptic Lab"
+  },
+  {
+    "id": "neutral-ops",
+    "name": "neutral-ops",
+    "kind": "ops",
+    "status": "active",
+    "title": "Neutral Ops"
+  },
+  {
+    "id": "platform-architect",
+    "name": "platform-architect",
+    "kind": "surface",
+    "status": "active",
+    "title": "Platform Architect"
+  },
+  {
+    "id": "ghost-engineer",
+    "name": "ghost-engineer",
+    "kind": "surface",
+    "status": "active",
+    "title": "Ghost Engineer"
+  },
+  {
+    "id": "ios-studio",
+    "name": "ios-studio",
+    "kind": "client",
+    "status": "active",
+    "title": "iOS Studio"
+  },
+  {
+    "id": "schema-agent",
+    "name": "schema-agent",
+    "kind": "worker",
+    "status": "active",
+    "title": "Schema Agent"
+  }
+]

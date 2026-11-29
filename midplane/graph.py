@@ -26,6 +26,15 @@ from langgraph.graph import END, START, StateGraph
 
 from midplane.agents.schema_agent import AGENT_NAME, build_schema_result
 from midplane.connectors import ConnectorConstraints
+from midplane.integrations.approvals import approvals_enabled_from_env
+from midplane.integrations.clearance import FakeClearanceAdapter, perform_clearance
+from midplane.integrations.nodeos import (
+    FakeNodeOSField,
+    nodeos_budget_from_env,
+    nodeos_enabled_from_env,
+    nodeos_ttl_from_env,
+    priors_from_advisory,
+)
 from midplane.models import ModelError, ModelProvider, provider_from_env
 from midplane.prompts import (
     CODE_REVIEW_PROMPT_REF,
@@ -63,6 +72,20 @@ from midplane.store import Episode, EpisodeStore, episode_timestamp, open_store
 _BANNED_TOOL_TOKENS = ("broker", "trading", "exchange", "alpaca", "binance", "ccxt", "oanda")
 _SEVERITIES = {"info", "warn", "block"}
 _SCHEMA_QUESTION = ("schema", "connector", "integration")
+ROUTED_NODES = ("supervisor", "router", "code_review", "schema_agent", "clearance", "episode_writer")
+
+
+def route_sequences(retrieval_enabled: bool) -> dict[str, list[str]]:
+    """Node order for each route the supervisor can select."""
+
+    review = ["supervisor", "router", "code_review", "episode_writer"]
+    if retrieval_enabled:
+        review = ["supervisor", "router", "retrieve_context", "code_review", "episode_writer"]
+    return {
+        "code_review": review,
+        "schema_agent": ["supervisor", "router", "schema_agent", "episode_writer"],
+        "clearance": ["supervisor", "router", "clearance", "episode_writer"],
+    }
 
 
 def resolve_worker(task: Mapping) -> str | None:
@@ -78,6 +101,9 @@ def resolve_worker(task: Mapping) -> str | None:
         return "code_review"
     if role in {"schema_agent", "schema"}:
         return "schema_agent"
+    task_type = str(task.get("task_type") or "").strip().lower()
+    if role in {"clearance", "clearance_workflow"} or task_type == "clearance":
+        return "clearance"
     if role not in {"", "auto", "question"}:
         return None
     text = " ".join(str(task.get(key) or "") for key in ("goal", "instructions", "question")).lower()
@@ -139,11 +165,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _timing(node: str, started: float, state: Mapping, **event_fields: object) -> dict:
+def _timing(node: str, started: float, state: Mapping, *, outcome: str = "success", **event_fields: object) -> dict:
     elapsed = int((time.perf_counter() - started) * 1000)
     event = {
         "node": node,
         "event": "end",
+        "outcome": outcome,
         "latency_ms": elapsed,
         "at": _now(),
         **event_fields,
@@ -180,13 +207,20 @@ def route_or_write(state: MidPlaneState) -> str:
     return "router"
 
 
-def review_or_write(state: MidPlaneState) -> str:
+def _worker_or_write(state: MidPlaneState, code_review_target: str) -> str:
     if state.get("error"):
         return "episode_writer"
     steps = (state.get("plan") or {}).get("steps") or []
-    if steps and steps[0] == "schema_agent":
+    step = steps[0] if steps else ""
+    if step == "schema_agent":
         return "schema_agent"
-    return "code_review"
+    if step == "clearance":
+        return "clearance"
+    return code_review_target
+
+
+def review_or_write(state: MidPlaneState) -> str:
+    return _worker_or_write(state, "code_review")
 
 
 def write_episode(state: MidPlaneState) -> str:
@@ -252,6 +286,12 @@ class GraphDeps:
     retrieval_steps: tuple[ChainStep, ...] = ()
     schema_documents: SchemaConnectorStore | None = None
     schema_retrieval_top_k: int = SCHEMA_AGENT_TOP_K
+    clearance: object | None = None
+    approvals: object | None = None
+    approvals_enabled: bool = False
+    nodeos: object | None = None
+    nodeos_enabled: bool = False
+    ops: object | None = None
 
 
 @dataclass
@@ -346,6 +386,8 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             update["outcome"] = "error"
         elif worker == "code_review":
             update["plan"] = {"steps": ["code_review"], "prompt_ref": CODE_REVIEW_PROMPT_REF}
+        elif worker == "clearance":
+            update["plan"] = {"steps": ["clearance"], "prompt_ref": "clearance", "agent": "clearance"}
         else:
             update["plan"] = {
                 "steps": ["schema_agent"],
@@ -353,14 +395,35 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                 "prompt_version": schema_prompt_version(),
                 "agent": AGENT_NAME,
             }
-        update.update(_timing("supervisor", started, state))
+        update.update(_timing("supervisor", started, state, outcome="error" if update.get("error") else "success"))
         return update
 
     def router(state: MidPlaneState) -> dict:
         started = time.perf_counter()
         steps = (state.get("plan") or {}).get("steps") or []
         task_type = steps[0] if steps else ""
-        choice = choose_model(task_type, deps.budget, deps.route_table, policy=deps.policy)
+        priors = None
+        nodeos_trace: dict = {}
+        if deps.nodeos_enabled and deps.nodeos is not None:
+            eligible = [
+                str(model.get("id"))
+                for model in deps.route_table.get("models", [])
+                if isinstance(model, dict) and task_type in model.get("task_types", [])
+            ]
+            try:
+                advisory = deps.nodeos.advise(
+                    eligible,
+                    budget=nodeos_budget_from_env(),
+                    ttl_seconds=nodeos_ttl_from_env(),
+                )
+                priors = priors_from_advisory(advisory)
+                nodeos_trace = {
+                    "nodeos_decision_id": advisory.decision_id,
+                    "nodeos_signals": [item.as_dict() for item in advisory.signals],
+                }
+            except Exception as exc:
+                nodeos_trace = {"nodeos_status": "unavailable", "nodeos_error": type(exc).__name__}
+        choice = choose_model(task_type, deps.budget, deps.route_table, policy=deps.policy, priors=priors)
         update: dict = {
             "route": {
                 "primary": choice.get("primary"),
@@ -390,9 +453,28 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                     f"primary={choice.get('primary')} fallback={choice.get('fallback')} "
                     f"criteria={json.dumps(criteria, sort_keys=True)}"
                 ),
-                outcome="unknown",
+                    outcome="unknown",
             )
-        update.update(_timing("router", started, state))
+            if nodeos_trace.get("nodeos_decision_id"):
+                deps.decision_traces.record(
+                    agent="router",
+                    run_id=str(state.get("run_id") or ""),
+                    episode_id=str(state.get("run_id") or ""),
+                    decision_point="nodeos_prior",
+                    options=[item.get("route") for item in nodeos_trace.get("nodeos_signals") or []],
+                    choice=str(choice.get("primary") or ""),
+                    rationale=f"nodeos_decision_id={nodeos_trace['nodeos_decision_id']}",
+                    outcome="unknown",
+                )
+        update.update(
+            _timing(
+                "router",
+                started,
+                state,
+                outcome="error" if update.get("error") else "success",
+                **nodeos_trace,
+            )
+        )
         return update
 
     def code_review(state: MidPlaneState) -> dict:
@@ -417,7 +499,9 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                 "cost": cost,
                 "tool_calls": [],
             }
-            update.update(_timing("code_review", started, state, model_attempts=attempts, cost=cost))
+            update.update(
+                _timing("code_review", started, state, outcome="error", model_attempts=attempts, cost=cost)
+            )
             return update
 
         attempt, parsed = _call_model(deps.provider, primary, prompt, "primary")
@@ -457,6 +541,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                 "code_review",
                 started,
                 state,
+                outcome="error" if parsed is None else "success",
                 model_attempts=attempts,
                 tokens={
                     "input_tokens": cost["input_tokens"],
@@ -485,7 +570,9 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                 "cost": cost,
                 "tool_calls": [],
             }
-            update.update(_timing("schema_agent", started, state, model_attempts=attempts, cost=cost))
+            update.update(
+                _timing("schema_agent", started, state, outcome="error", model_attempts=attempts, cost=cost)
+            )
             return update
         prompt = render_schema_agent_prompt(goal=goal, constraints=constraints.to_dict())
         if deps.retrieval_enabled:
@@ -539,7 +626,15 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                 }
             if retrieved_ids is not None:
                 timing_fields["retrieved_doc_ids"] = list(retrieved_ids)
-            update.update(_timing("schema_agent", started, state, **timing_fields))
+            update.update(
+                _timing(
+                    "schema_agent",
+                    started,
+                    state,
+                    outcome="error" if update.get("error") else "success",
+                    **timing_fields,
+                )
+            )
             return update
 
         if not primary:
@@ -601,6 +696,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         event = {
             "node": "episode_writer",
             "event": "end",
+            "outcome": str(outcome),
             "latency_ms": elapsed,
             "at": _now(),
             "node_sequence": [item.get("node") for item in prior if item.get("event") == "end"]
@@ -700,37 +796,59 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         return update
 
     def review_or_retrieve(state: MidPlaneState) -> str:
-        if state.get("error"):
-            return "episode_writer"
-        steps = (state.get("plan") or {}).get("steps") or []
-        if steps and steps[0] == "schema_agent":
-            return "schema_agent"
-        return "retrieve_context"
+        return _worker_or_write(state, "retrieve_context")
+
+    def clearance(state: MidPlaneState) -> dict:
+        started = time.perf_counter()
+        task = dict(state.get("task") or {})
+        execution = perform_clearance(
+            task,
+            run_id=str(state.get("run_id") or ""),
+            adapter=deps.clearance or FakeClearanceAdapter(),
+            approvals=deps.approvals,
+            approvals_enabled=deps.approvals_enabled,
+            client_id=str(task.get("client_id") or "local"),
+        )
+        update: dict = {
+            "output": execution.output,
+            "tool_calls": [],
+            "outcome": "error" if execution.error else "success",
+        }
+        if execution.error:
+            update["error"] = execution.error
+        timing = _timing(
+            "clearance",
+            started,
+            state,
+            outcome="error" if execution.error else "success",
+        )
+        timing["trace"] = list(execution.step_events) + timing["trace"]
+        update.update(timing)
+        return update
 
     graph = StateGraph(MidPlaneState)
     graph.add_node("supervisor", supervisor)
     graph.add_node("router", router)
     graph.add_node("code_review", code_review)
     graph.add_node("schema_agent", schema_agent)
+    graph.add_node("clearance", clearance)
     graph.add_node("episode_writer", episode_writer)
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", route_or_write, ["router", "episode_writer"])
+    targets = ["code_review", "schema_agent", "clearance", "episode_writer"]
     if deps.retrieval_enabled:
         graph.add_node("retrieve_context", retrieve_context)
         graph.add_conditional_edges(
             "router",
             review_or_retrieve,
-            ["retrieve_context", "schema_agent", "episode_writer"],
+            ["retrieve_context", "schema_agent", "clearance", "episode_writer"],
         )
         graph.add_edge("retrieve_context", "code_review")
     else:
-        graph.add_conditional_edges(
-            "router",
-            review_or_write,
-            ["code_review", "schema_agent", "episode_writer"],
-        )
+        graph.add_conditional_edges("router", review_or_write, targets)
     graph.add_conditional_edges("code_review", write_episode, ["episode_writer"])
     graph.add_conditional_edges("schema_agent", write_episode, ["episode_writer"])
+    graph.add_conditional_edges("clearance", write_episode, ["episode_writer"])
     graph.add_edge("episode_writer", END)
     return graph.compile(checkpointer=checkpointer if checkpointer is not None else MemorySaver())
 
@@ -759,6 +877,12 @@ def _start_run(
     retrieval_steps: tuple[ChainStep, ...] | None,
     schema_documents: SchemaConnectorStore | None,
     schema_retrieval_top_k: int | None,
+    clearance=None,
+    approvals=None,
+    approvals_enabled: bool | None = None,
+    nodeos=None,
+    nodeos_enabled: bool | None = None,
+    ops=None,
 ):
     resolved_run_id = run_id or str(uuid.uuid4())
     resolved_thread_id = thread_id or resolved_run_id
@@ -800,6 +924,12 @@ def _start_run(
         retrieval_steps=steps,
         schema_documents=schema_documents,
         schema_retrieval_top_k=SCHEMA_AGENT_TOP_K if schema_retrieval_top_k is None else schema_retrieval_top_k,
+        clearance=clearance if clearance is not None else FakeClearanceAdapter(),
+        approvals=approvals,
+        approvals_enabled=approvals_enabled_from_env() if approvals_enabled is None else approvals_enabled,
+        nodeos=nodeos if nodeos is not None else FakeNodeOSField(),
+        nodeos_enabled=nodeos_enabled_from_env() if nodeos_enabled is None else nodeos_enabled,
+        ops=ops,
     )
     graph = build_graph(deps, checkpointer=checkpointer)
     incoming = initial_state(
@@ -854,6 +984,12 @@ def run_review(
     retrieval_steps: tuple[ChainStep, ...] | None = None,
     schema_documents: SchemaConnectorStore | None = None,
     schema_retrieval_top_k: int | None = None,
+    clearance=None,
+    approvals=None,
+    approvals_enabled: bool | None = None,
+    nodeos=None,
+    nodeos_enabled: bool | None = None,
+    ops=None,
 ) -> RunResult:
     deps, graph, incoming, config, resolved_run_id, resolved_thread_id = _start_run(
         diff,
@@ -878,6 +1014,12 @@ def run_review(
         retrieval_steps=retrieval_steps,
         schema_documents=schema_documents,
         schema_retrieval_top_k=schema_retrieval_top_k,
+        clearance=clearance,
+        approvals=approvals,
+        approvals_enabled=approvals_enabled,
+        nodeos=nodeos,
+        nodeos_enabled=nodeos_enabled,
+        ops=ops,
     )
     final = graph.invoke(incoming, config=config)
     return _result_from_state(deps, graph, final, resolved_run_id, resolved_thread_id)
@@ -907,6 +1049,12 @@ def stream_review(
     retrieval_steps: tuple[ChainStep, ...] | None = None,
     schema_documents: SchemaConnectorStore | None = None,
     schema_retrieval_top_k: int | None = None,
+    clearance=None,
+    approvals=None,
+    approvals_enabled: bool | None = None,
+    nodeos=None,
+    nodeos_enabled: bool | None = None,
+    ops=None,
 ):
     """Yield one event per finished node, then a terminal event with the episode.
 
@@ -937,6 +1085,12 @@ def stream_review(
         retrieval_steps=retrieval_steps,
         schema_documents=schema_documents,
         schema_retrieval_top_k=schema_retrieval_top_k,
+        clearance=clearance,
+        approvals=approvals,
+        approvals_enabled=approvals_enabled,
+        nodeos=nodeos,
+        nodeos_enabled=nodeos_enabled,
+        ops=ops,
     )
     for update in graph.stream(incoming, config=config, stream_mode="updates"):
         if not isinstance(update, dict):
