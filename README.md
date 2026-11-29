@@ -43,6 +43,14 @@ python -m midplane.export --since 2026-11-01T00:00:00.000000Z --min-score 0.5 --
 
 The JSONL shape is documented in [docs/architecture/episode-flywheel.md](docs/architecture/episode-flywheel.md).
 
+## Export disjoint train and eval sets
+
+```bash
+python -m midplane.export --out-dir out/ --eval-fraction 0.2 --min-score 0.5
+```
+
+Writes `train.jsonl` and `eval.jsonl` in that same JSONL shape. The split is a deterministic hash of `--seed` and `run_id`, so the sets are disjoint and an episode keeps its set across exports. `--since`, `--min-score`, `--source`, and `--outcome` filter first. Pass `--out` for one file, or `--out-dir` for the split.
+
 ## Doc map
 
 | Document | What it decides |
