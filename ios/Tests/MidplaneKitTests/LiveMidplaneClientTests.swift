@@ -110,7 +110,7 @@ final class LiveMidplaneClientTests: XCTestCase {
                 return (200, Data(payload.utf8), "application/json")
             }
             let payload = """
-            {"data":[{"name":"schema-keeper","title":"Schema Keeper","status":"standby"}],"next_cursor":null,"limit":1}
+            {"data":[{"id":"agt-schema-keeper","name":"schema-keeper","title":"Schema Keeper","kind":"clearance","status":"standby"}],"next_cursor":null,"limit":1}
             """
             return (200, Data(payload.utf8), "application/json")
         }
@@ -128,7 +128,7 @@ final class LiveMidplaneClientTests: XCTestCase {
         let agents = AgentsReducer.apply(.empty, page: page, appending: false)
         XCTAssertEqual(
             agents.rows,
-            [AgentsState.Row(name: "schema-keeper", title: "Schema Keeper", status: "standby")]
+            [AgentsState.Row(id: "agt-schema-keeper", name: "schema-keeper", title: "Schema Keeper", kind: "clearance", status: "standby")]
         )
     }
 
@@ -156,7 +156,7 @@ final class LiveMidplaneClientTests: XCTestCase {
         let transport = ScriptedTransport { request, _ in
             if request.path?.contains("cursor=") == true {
                 let payload = """
-                {"data":[{"name":"money-desk","title":"Money Desk","status":"active"}],"next_cursor":null,"limit":4}
+                {"data":[{"id":"money-desk","name":"money-desk","title":"Money Desk","kind":"surface","status":"active"}],"next_cursor":null,"limit":4}
                 """
                 return (200, Data(payload.utf8), "application/json")
             }

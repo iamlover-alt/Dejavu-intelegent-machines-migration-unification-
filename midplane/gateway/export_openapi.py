@@ -25,6 +25,10 @@ def schema_dict(database_url: str = "sqlite:///midplane_openapi.sqlite") -> dict
         retrieval = getattr(app.state, "retrieval", None)
         if retrieval is not None:
             retrieval.close()
+        for name in ("ops", "approvals"):
+            closer = getattr(getattr(app.state, name, None), "close", None)
+            if closer is not None:
+                closer()
 
 
 def main() -> int:

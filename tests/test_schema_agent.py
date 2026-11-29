@@ -413,6 +413,11 @@ def gateway_app(tmp_path):
     yield app
     app.state.gateway.close()
     app.state.episodes.close()
+    retrieval = getattr(app.state, "retrieval", None)
+    if retrieval is not None:
+        retrieval.close()
+    app.state.ops.close()
+    app.state.approvals.close()
 
 
 def test_gateway_lists_and_runs_the_schema_agent(gateway_app):

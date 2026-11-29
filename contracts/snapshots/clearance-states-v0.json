@@ -1,0 +1,10 @@
+[
+  "queued",
+  "running",
+  "step_completed",
+  "awaiting_approval",
+  "completed",
+  "failed",
+  "skipped",
+  "not_executed"
+]

@@ -355,17 +355,19 @@ public enum RunDetailLoader {
 }
 
 public struct AgentsState: Equatable, Sendable {
-    /// One `GET /v1/agents` entry. The contract fields are name, title, and status.
-    /// `id` is only the SwiftUI row identity, taken from `name`. The spec has no id or kind.
+    /// One `GET /v1/agents` entry. `id` and `kind` are open strings from the contract.
     public struct Row: Equatable, Sendable, Identifiable {
+        public var id: String
         public var name: String
         public var title: String
+        public var kind: String
         public var status: String
-        public var id: String { name }
 
-        public init(name: String, title: String, status: String) {
+        public init(id: String, name: String, title: String, kind: String, status: String) {
+            self.id = id
             self.name = name
             self.title = title
+            self.kind = kind
             self.status = status
         }
     }
@@ -395,7 +397,9 @@ public enum AgentsReducer {
 
     public static func apply(_ state: AgentsState, page: Components.Schemas.AgentPage, appending: Bool) -> AgentsState {
         var state = state
-        let rows = page.data.map { AgentsState.Row(name: $0.name, title: $0.title, status: $0.status) }
+        let rows = page.data.map {
+            AgentsState.Row(id: $0.id, name: $0.name, title: $0.title, kind: $0.kind, status: $0.status)
+        }
         state.rows = appending ? state.rows + rows : rows
         state.nextCursor = page.nextCursor
         state.isLoading = false

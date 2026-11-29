@@ -12,7 +12,7 @@ create table if not exists episodes (
   outputs        jsonb not null,
   cost           jsonb not null,
   latency_ms     integer not null,
-  outcome        text not null check (outcome in ('success', 'error')),
+  outcome        text not null check (outcome in ('success', 'error', 'not_executed')),
   quality_score  double precision not null,
   trace          jsonb not null
 );

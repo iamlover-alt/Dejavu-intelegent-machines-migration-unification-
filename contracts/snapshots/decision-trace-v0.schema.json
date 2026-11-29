@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.midplane.local/decision-trace/v0",
+  "title": "DecisionTrace",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id",
+    "agent",
+    "decision_point",
+    "options",
+    "choice",
+    "rationale",
+    "outcome",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string",
+      "x-audience": "internal"
+    },
+    "agent": {
+      "type": "string",
+      "x-audience": "internal"
+    },
+    "run_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-audience": "internal"
+    },
+    "episode_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-audience": "internal"
+    },
+    "decision_point": {
+      "type": "string",
+      "x-audience": "internal"
+    },
+    "options": {
+      "type": "array",
+      "x-audience": "internal"
+    },
+    "choice": {
+      "type": "string",
+      "x-audience": "internal"
+    },
+    "rationale": {
+      "type": "string",
+      "x-audience": "internal"
+    },
+    "outcome": {
+      "type": "string",
+      "x-audience": "internal",
+      "enum": [
+        "success",
+        "fail",
+        "unknown"
+      ]
+    },
+    "outcome_score": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "x-audience": "internal"
+    },
+    "created_at": {
+      "type": "string",
+      "x-audience": "internal"
+    },
+    "updated_at": {
+      "type": "string",
+      "x-audience": "internal"
+    }
+  }
+}

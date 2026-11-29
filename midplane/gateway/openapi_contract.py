@@ -14,7 +14,7 @@ Server-Sent Events for one run. Each frame is three lines: `id`, `event`, and `d
 Send it back as the `Last-Event-ID` request header to resume. The server replays frames whose id is greater than that value.
 If the header is missing, not an integer, or not an id this run has stored, the server replays the whole log.
 
-`event` is one of `run.started`, `node.started`, `node.completed`, `run.completed`, `run.failed`.
+`event` is one of `run.started`, `node.started`, `node.completed`, `run.completed`, `run.not_executed`, `run.failed`.
 `data` is one JSON object. Its shape is the schema named for that event.
 
 The graph reports a node when the node returns. The gateway then appends `node.started` and `node.completed` for that node, in that order, with the same `at` timestamp.
@@ -25,6 +25,7 @@ _EVENT_NAMES = [
     "node.started",
     "node.completed",
     "run.completed",
+    "run.not_executed",
     "run.failed",
 ]
 
@@ -90,6 +91,22 @@ def event_component_schemas() -> dict:
             },
             "required": ["run_id", "status", "at"],
         },
+        "RunNotExecutedData": {
+            "type": "object",
+            "title": "RunNotExecutedData",
+            "description": "Payload for event run.not_executed. The transport did not execute the run.",
+            "additionalProperties": False,
+            "properties": {
+                "run_id": {"type": "string", "title": "Run Id"},
+                "status": {"type": "string", "enum": ["not_executed"], "title": "Status"},
+                "episode_id": _nullable_string(
+                    "Episode Id",
+                    "Present as a string when the episode row exists. JSON null when it does not. The key is sent either way.",
+                ),
+                "at": {"type": "string", "title": "At", "description": "UTC timestamp."},
+            },
+            "required": ["run_id", "status", "at"],
+        },
         "RunFailedData": {
             "type": "object",
             "title": "RunFailedData",
@@ -120,7 +137,7 @@ def event_component_schemas() -> dict:
                     "title": "Data",
                     "description": (
                         "JSON object for the event name: RunStartedData, NodeStartedData, "
-                        "NodeCompletedData, RunCompletedData, or RunFailedData."
+                        "NodeCompletedData, RunCompletedData, RunNotExecutedData, or RunFailedData."
                     ),
                     "type": "object",
                     "additionalProperties": True,
@@ -311,4 +328,60 @@ def apply_contract(schema: dict) -> dict:
                 operation.setdefault("responses", {})["404"] = _error_response("The resource was not found for this client.")
                 not_found = operation["responses"]["404"]
                 _attach_headers(not_found, authenticated=bool(operation.get("security")), status="404")
+    _tag_audiences(document)
     return document
+
+
+_CLIENT_PATHS = {
+    "/healthz",
+    "/v1/health",
+    "/v1/runs",
+    "/v1/runs/{run_id}",
+    "/v1/runs/{run_id}/events",
+    "/v1/episodes",
+    "/v1/episodes/{episode_id}",
+    "/v1/agents",
+    "/v1/approvals",
+    "/v1/approvals/{approval_id}",
+    "/v1/approvals/{approval_id}/decision",
+}
+_INTERNAL_PATHS = {
+    "/v1/ready",
+    "/v1/health/graph",
+    "/v1/retrieve",
+    "/v1/events",
+}
+_TASK_TYPE_VALUES = ["code_review", "schema_agent", "clearance"]
+
+
+def _tag_audiences(document: dict) -> None:
+    """Mark every path client or internal. An untagged path fails export."""
+
+    for path, path_item in (document.get("paths") or {}).items():
+        if not isinstance(path_item, dict):
+            continue
+        if path in _CLIENT_PATHS:
+            audience = "client"
+        elif path in _INTERNAL_PATHS:
+            audience = "internal"
+        else:
+            raise RuntimeError(f"{path} has no x-audience. Add it to the client or internal set.")
+        path_item["x-audience"] = audience
+        for method, operation in path_item.items():
+            if method in _METHODS and isinstance(operation, dict):
+                operation["x-audience"] = audience
+    schemas = (document.get("components") or {}).get("schemas") or {}
+    error = schemas.get("Error")
+    if isinstance(error, dict):
+        error["x-audience"] = "client"
+    create = schemas.get("CreateRunRequest")
+    if isinstance(create, dict):
+        prop = (create.get("properties") or {}).get("task_type")
+        if isinstance(prop, dict):
+            prop.pop("enum", None)
+            prop["x-enum-open"] = True
+            prop["x-task-type-values"] = list(_TASK_TYPE_VALUES)
+            prop["description"] = (
+                "Open enum. Known values are code_review, schema_agent, and clearance. "
+                "Adding a value is not a breaking change. Clients must tolerate unknown values."
+            )

@@ -160,7 +160,7 @@ struct AgentRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(agent.title)
                     .font(.body.weight(.semibold))
-                Text(agent.name)
+                Text("\(agent.kind) · \(agent.name)")
                     .font(.caption.monospaced())
                     .foregroundStyle(Theme.ink.opacity(0.6))
             }

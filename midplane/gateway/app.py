@@ -12,6 +12,7 @@ import os
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from pathlib import Path
 from typing import Literal
@@ -29,7 +30,18 @@ from midplane.gateway.keys import hash_token, pepper_from_env
 from midplane.gateway.limiter import RateLimiter
 from midplane.gateway.store import GatewayStore, KeyRecord, RunRecord, utc_now
 from midplane.agents.schema_agent import schema_task
-from midplane.graph import stream_review
+from midplane.graph import retrieval_enabled_from_env, stream_review
+from midplane.integrations.approvals import (
+    ApprovalConflict,
+    ApprovalForbidden,
+    ApprovalQueue,
+    approvals_enabled_from_env,
+)
+from midplane.integrations.clearance import parse_clearance_run, refuse_consent_warn_outside_test
+from midplane.integrations.nodeos import nodeos_enabled_from_env
+from midplane.integrations.rail import cloud_event, rail_events_url
+from midplane.ops.health import graph_summary, liveness, run_readiness
+from midplane.ops.outbox import OpsOutbox
 from midplane.retrieval.chain import ChainStep, HopTrace
 from midplane.retrieval.service import RetrievalService
 from midplane.retrieval.types import FilterError, RetrievalResult, validate_filters
@@ -40,7 +52,7 @@ logger = logging.getLogger(__name__)
 API_DESCRIPTION = """
 Mid-plane Gateway API v0. Paths live under /v1. This document's version is 0.1.0.
 
-Authentication v0: `Authorization: Bearer <api key>` on every path except `GET /healthz`.
+Authentication v0: `Authorization: Bearer <api key>` on every path except `GET /healthz`, `GET /v1/health`, `GET /v1/ready`, and `GET /v1/health/graph`.
 Keys are scoped to a client id such as `ios-dev`. A key reads only the runs and episodes created with that key.
 
 Errors use one shape: `{"error": {"code": string, "message": string, "request_id": string}}`.
@@ -53,9 +65,13 @@ Rate limiting v0 is per API key inside a single process. Authenticated responses
 
 Auth v1 is not built. The planned path is Sign in with Apple, then a short-lived JWT from this gateway. Bearer API keys stay available for service clients.
 
-`POST /v1/runs` accepts `task_type` `code_review` or `schema_agent`, or an `agent` name (`schema-agent` or `schema_agent`). A code review requires `input.diff`. A schema agent run requires `input.goal` (or a non-default `input.instructions`).
+`POST /v1/runs` accepts `task_type` `code_review`, `schema_agent`, or `clearance`, or an `agent` name (`schema-agent` or `schema_agent`). `task_type` is an open enum: adding a value is not a breaking change. A code review requires `input.diff`. A schema agent run requires `input.goal` (or a non-default `input.instructions`). A clearance run requires `input.brief` and 1 to 8 known `input.agent_ids`.
 
-`POST /v1/retrieve` searches episode memory, schema and connector documents, or decision traces.
+`GET /v1/health` is liveness. `GET /v1/ready` is readiness. `GET /v1/health/graph` summarizes registered nodes and the trace fields on episodes.
+
+`GET /v1/approvals` is the gated-step queue. It is off unless `MIDPLANE_APPROVALS` is set. `POST /v1/approvals/{approval_id}/decision` also requires an owner credential and fails closed when no verifier is configured. The queue records the decision. It does not execute the step.
+
+`GET /v1/events` reads the local ops outbox. It does not call Rail. `POST /v1/retrieve` searches episode memory, schema and connector documents, or decision traces.
 Episode and trace hits are limited to the API key's client. A chain spec hops across those stores inside this process.
 The endpoint does not call a model.
 
@@ -65,7 +81,7 @@ This contract has no trading endpoints.
 _bearer = HTTPBearer(auto_error=False, description="Bearer API key scoped to a client such as ios-dev.")
 
 
-_TASK_TYPES = {"code_review", "schema_agent"}
+_TASK_TYPES = {"code_review", "schema_agent", "clearance"}
 _AGENT_TASKS = {
     "schema_agent": "schema_agent",
     "schema-agent": "schema_agent",
@@ -114,6 +130,12 @@ class RunInput(BaseModel):
     )
     allow_side_effects: bool = False
     allow_writes: bool = False
+    brief: str | None = Field(default=None, description="Clearance brief. Required when task_type is clearance.")
+    agent_ids: list[str] | None = Field(
+        default=None,
+        description="Clearance catalog ids, 1 to 8. Required when task_type is clearance.",
+    )
+    commit: str | None = Field(default=None, description="Optional Clearance commit message.")
 
 
 class CreateRunRequest(BaseModel):
@@ -129,7 +151,7 @@ class CreateRunRequest(BaseModel):
         if value is None:
             return None
         if value not in _TASK_TYPES:
-            raise ValueError("must be code_review or schema_agent")
+            raise ValueError("must be code_review, schema_agent, or clearance")
         return value
     agent: str | None = Field(
         default=None,
@@ -146,12 +168,22 @@ class CreateRunRequest(BaseModel):
             raise ValueError("input.diff is required for code_review")
         if self.task_type == "schema_agent" and not schema_goal_from_input(self.input.goal, self.input.instructions):
             raise ValueError("input.goal is required for schema_agent")
+        if self.task_type == "clearance":
+            from midplane.integrations.clearance import ClearanceValidation, parse_clearance_run
+
+            try:
+                parsed = parse_clearance_run(self.input.brief, self.input.agent_ids, self.input.commit)
+            except ClearanceValidation as exc:
+                raise ValueError(str(exc)) from exc
+            self.input.brief = parsed.brief
+            self.input.agent_ids = list(parsed.agent_ids)
+            self.input.commit = parsed.commit
         return self
 
 
 class CreateRunResponse(BaseModel):
     run_id: str
-    status: Literal["queued", "running", "succeeded", "failed"]
+    status: Literal["queued", "running", "succeeded", "failed", "not_executed"]
 
 
 class RunStatusResponse(BaseModel):
@@ -161,7 +193,7 @@ class RunStatusResponse(BaseModel):
     """
 
     run_id: str
-    status: Literal["queued", "running", "succeeded", "failed"]
+    status: Literal["queued", "running", "succeeded", "failed", "not_executed"]
     task_type: str
     result: dict | None = None
     episode_id: str | None = None
@@ -205,8 +237,12 @@ class EpisodePage(BaseModel):
 
 
 class Agent(BaseModel):
+    """Stable roster row. `kind` is an open string so later rows can name clearance or nodeos."""
+
+    id: str
     name: str
     title: str
+    kind: str
     status: str
 
 
@@ -220,6 +256,70 @@ class AgentPage(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]
+
+
+class ReadyCheck(BaseModel):
+    name: str
+    status: Literal["pass", "fail", "skipped"]
+    detail: str = ""
+
+
+class ReadyResponse(BaseModel):
+    status: Literal["ready"]
+    checks: list[ReadyCheck]
+
+
+class GraphRoute(BaseModel):
+    name: str
+    nodes: list[str]
+
+
+class GraphHealthResponse(BaseModel):
+    status: Literal["ok"]
+    retrieval_enabled: bool
+    approvals_enabled: bool
+    nodeos_enabled: bool
+    rail_emitter_enabled: bool
+    nodes: list[str]
+    routes: list[GraphRoute]
+    trace_fields: list[str]
+
+
+class ApprovalRecord(BaseModel):
+    id: str
+    kind: Literal["publish", "deploy", "post", "spend", "other"]
+    requester: str
+    run_id: str | None = None
+    episode_id: str | None = None
+    trace_id: str | None = None
+    summary: str
+    payload_digest: str
+    status: Literal["pending", "approved", "rejected", "expired", "executed"]
+    created_at: str
+    expires_at: str
+    decided_at: str | None = None
+
+
+class ApprovalPage(BaseModel):
+    data: list[ApprovalRecord]
+    next_cursor: str | None = None
+    limit: int
+
+
+class ApprovalDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["approve", "reject"]
+    reason: str | None = None
+    digest: str | None = Field(
+        default=None,
+        description="Optional confirmation of the payload digest the owner is deciding.",
+    )
+
+
+class OpsEventPage(BaseModel):
+    data: list[dict]
+    next_cursor: str | None = None
+    limit: int
 
 
 class ChainStepRequest(BaseModel):
@@ -290,6 +390,10 @@ def load_roster() -> list[dict]:
     payload = json.loads(Path(__file__).with_name("roster.json").read_text())
     if not isinstance(payload, list):
         raise RuntimeError("roster.json must be a list")
+    for item in payload:
+        for key in ("id", "name", "title", "kind", "status"):
+            if not str(item.get(key) or "").strip():
+                raise RuntimeError(f"roster entry is missing {key}")
     return payload
 
 
@@ -375,7 +479,11 @@ def create_app(
     rate_limit_per_minute: int | None = None,
     pepper: str | None = None,
     episode_store: EpisodeStore | None = None,
+    approval_verifier=None,
+    approvals_enabled: bool | None = None,
+    nodeos_enabled: bool | None = None,
 ) -> FastAPI:
+    refuse_consent_warn_outside_test()
     url = database_url if database_url is not None else resolve_database_url()
     limit = (
         rate_limit_per_minute
@@ -388,6 +496,26 @@ def create_app(
     retrieval = RetrievalService(url, episodes)
     limiter = RateLimiter(limit)
     roster = load_roster()
+    ops = OpsOutbox(url, events_url=rail_events_url())
+    approvals_on = approvals_enabled_from_env() if approvals_enabled is None else approvals_enabled
+    nodeos_on = nodeos_enabled_from_env() if nodeos_enabled is None else nodeos_enabled
+    approvals = ApprovalQueue(url, enabled=approvals_on, ops=ops)
+    retrieval_on = retrieval_enabled_from_env()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        stop = threading.Event()
+        if app.state.ops.events_url:
+            def loop() -> None:
+                while not stop.wait(1.0):
+                    try:
+                        app.state.ops.pump()
+                    except Exception:
+                        logger.info("ops pump failed")
+
+            threading.Thread(target=loop, name="rail-ops-pump", daemon=True).start()
+        yield
+        stop.set()
 
     app = FastAPI(
         title="Mid-plane Gateway API",
@@ -395,12 +523,20 @@ def create_app(
         summary="v0 HTTP contract for iOS and other clients.",
         description=API_DESCRIPTION,
         servers=[{"url": "http://localhost:8000", "description": "Local"}],
+        lifespan=lifespan,
     )
     app.state.gateway = gateway
     app.state.episodes = episodes
     app.state.retrieval = retrieval
     app.state.limiter = limiter
     app.state.pepper = key_pepper
+    app.state.ops = ops
+    app.state.approvals = approvals
+    app.state.approval_verifier = approval_verifier
+    app.state.approvals_enabled = approvals_on
+    app.state.nodeos_enabled = nodeos_on
+    app.state.retrieval_enabled = retrieval_on
+    app.state.ops_status = {}
 
     def custom_openapi():
         if app.openapi_schema:
@@ -480,6 +616,26 @@ def create_app(
             raise APIError(404, "not_found", "Run not found.")
         return record
 
+    def _emit(event_type: str, severity: str, subject: str, data: dict, episode_id: str | None = None, trace_id: str | None = None) -> None:
+        ops.append(
+            cloud_event(
+                type=event_type,
+                severity=severity,
+                subject=subject,
+                data=data,
+                episode_id=episode_id,
+                trace_id=trace_id,
+            )
+        )
+
+    def _graph_kwargs() -> dict:
+        return {
+            "approvals": approvals,
+            "approvals_enabled": approvals_on,
+            "nodeos_enabled": nodeos_on,
+            "ops": ops,
+        }
+
     def _execute(run_id: str, payload: dict) -> None:
         gateway.mark_running(run_id)
         task_type = str(payload.get("task_type") or "code_review")
@@ -490,9 +646,11 @@ def create_app(
             "run.started",
             {"run_id": run_id, "task_type": task_type, "at": observed},
         )
+        _emit("midplane.run.started", "info", run_id, {"run_id": run_id, "task_type": task_type})
         worker_episodes = None
         try:
             worker_episodes = open_store(url)
+            shared = _graph_kwargs()
             if task_type == "schema_agent":
                 goal = schema_goal_from_input(payload.get("goal"), payload.get("instructions"))
                 events = stream_review(
@@ -513,6 +671,30 @@ def create_app(
                         },
                     ),
                     store=worker_episodes,
+                    **shared,
+                )
+            elif task_type == "clearance":
+                parsed = parse_clearance_run(payload.get("brief"), payload.get("agent_ids"), payload.get("commit"))
+                events = stream_review(
+                    diff="",
+                    repo=payload.get("repo") or "local",
+                    instructions=parsed.brief,
+                    run_id=run_id,
+                    thread_id=run_id,
+                    source="dev_guild",
+                    role="clearance",
+                    task={
+                        "role": "clearance",
+                        "brief": parsed.brief,
+                        "agent_ids": list(parsed.agent_ids),
+                        "commit": parsed.commit,
+                        "instructions": parsed.brief,
+                        "repo": payload.get("repo") or "local",
+                        "diff": "",
+                        "client_id": payload.get("client_id") or "local",
+                    },
+                    store=worker_episodes,
+                    **shared,
                 )
             else:
                 events = stream_review(
@@ -524,6 +706,7 @@ def create_app(
                     source="app",
                     role="code_review",
                     store=worker_episodes,
+                    **shared,
                 )
             for event in events:
                 if event["type"] == "node":
@@ -536,10 +719,38 @@ def create_app(
                         {"node": event["node"], "status": "completed", "at": at},
                     )
                 elif event["type"] == "done":
-                    succeeded = event["outcome"] == "success"
                     episode_id = event["episode_id"]
                     at = utc_now()
-                    if succeeded:
+                    output = event.get("output") if isinstance(event.get("output"), dict) else {}
+                    not_executed = event["outcome"] == "not_executed" or output.get("proposed_state") == "not_executed"
+                    succeeded = event["outcome"] == "success" and not not_executed
+                    if not_executed:
+                        _record_event(
+                            gateway,
+                            run_id,
+                            "run.not_executed",
+                            {
+                                "run_id": run_id,
+                                "status": "not_executed",
+                                "episode_id": episode_id,
+                                "at": at,
+                            },
+                        )
+                        _emit(
+                            "midplane.run.not_executed",
+                            "info",
+                            run_id,
+                            {"run_id": run_id, "status": "not_executed"},
+                            episode_id=episode_id,
+                        )
+                        gateway.finish_run(
+                            run_id,
+                            status="not_executed",
+                            result=output or None,
+                            episode_id=episode_id,
+                            error_message=None,
+                        )
+                    elif succeeded:
                         _record_event(
                             gateway,
                             run_id,
@@ -550,6 +761,21 @@ def create_app(
                                 "episode_id": episode_id,
                                 "at": at,
                             },
+                        )
+                        if output.get("proposed_state") not in {"awaiting_approval", "skipped"}:
+                            _emit(
+                                "midplane.run.completed",
+                                "info",
+                                run_id,
+                                {"run_id": run_id, "status": "succeeded"},
+                                episode_id=episode_id,
+                            )
+                        gateway.finish_run(
+                            run_id,
+                            status="succeeded",
+                            result=event["output"],
+                            episode_id=episode_id,
+                            error_message=None,
                         )
                     else:
                         _record_event(
@@ -564,13 +790,20 @@ def create_app(
                                 "at": at,
                             },
                         )
-                    gateway.finish_run(
-                        run_id,
-                        status="succeeded" if succeeded else "failed",
-                        result=event["output"] if succeeded else None,
-                        episode_id=episode_id,
-                        error_message=None if succeeded else "The graph run finished with outcome=error.",
-                    )
+                        _emit(
+                            "midplane.run.failed",
+                            "warn",
+                            run_id,
+                            {"run_id": run_id, "status": "failed"},
+                            episode_id=episode_id,
+                        )
+                        gateway.finish_run(
+                            run_id,
+                            status="failed",
+                            result=None,
+                            episode_id=episode_id,
+                            error_message="The graph run finished with outcome=error.",
+                        )
         except Exception as exc:
             _record_event(
                 gateway,
@@ -584,6 +817,12 @@ def create_app(
                     "at": utc_now(),
                 },
             )
+            _emit(
+                "midplane.run.failed",
+                "warn",
+                run_id,
+                {"run_id": run_id, "status": "failed"},
+            )
             gateway.finish_run(
                 run_id,
                 status="failed",
@@ -595,9 +834,134 @@ def create_app(
             if worker_episodes is not None:
                 worker_episodes.close()
 
+    def _note(slot: str, status: str, event_type: str, severity: str, subject: str, data: dict) -> None:
+        if app.state.ops_status.get(slot) == status:
+            return
+        app.state.ops_status[slot] = status
+        _emit(event_type, severity, subject, data)
+
     @app.get("/healthz", response_model=HealthResponse, tags=["health"])
     def healthz() -> HealthResponse:
         return HealthResponse(status="ok")
+
+    @app.get("/v1/health", response_model=HealthResponse, tags=["health"])
+    def health() -> HealthResponse:
+        _note("health", "ok", "midplane.health.changed", "info", "gateway", {"status": "ok"})
+        return HealthResponse(status="ok")
+
+    @app.get("/v1/ready", response_model=ReadyResponse, tags=["health"])
+    def ready() -> ReadyResponse:
+        report = run_readiness(episodes, retrieval=retrieval, retrieval_enabled=retrieval_on)
+        severity = "info" if report["status"] == "ready" else "critical"
+        _note(
+            "readiness",
+            report["status"],
+            "midplane.readiness.changed",
+            severity,
+            "gateway",
+            {"status": report["status"]},
+        )
+        if report["status"] != "ready":
+            raise APIError(
+                503,
+                "not_ready",
+                "Readiness checks failed.",
+                details=[{"field": item["name"], "issue": item["status"]} for item in report["checks"]],
+            )
+        return ReadyResponse(
+            status="ready",
+            checks=[ReadyCheck(**item) for item in report["checks"]],
+        )
+
+    @app.get("/v1/health/graph", response_model=GraphHealthResponse, tags=["health"])
+    def health_graph() -> GraphHealthResponse:
+        summary = graph_summary(
+            retrieval_enabled=retrieval_on,
+            approvals_enabled=approvals_on,
+            nodeos_enabled=nodeos_on,
+            rail_enabled=bool(ops.events_url),
+        )
+        return GraphHealthResponse(**summary)
+
+    def _approval_model(record: dict) -> ApprovalRecord:
+        return ApprovalRecord(
+            id=record["id"],
+            kind=record["kind"],
+            requester=record["requester"],
+            run_id=record["run_id"],
+            episode_id=record["episode_id"],
+            trace_id=record["trace_id"],
+            summary=record["summary"],
+            payload_digest=record["payload_digest"],
+            status=record["status"],
+            created_at=record["created_at"],
+            expires_at=record["expires_at"],
+            decided_at=record["decided_at"],
+        )
+
+    def _require_approvals() -> None:
+        if not approvals_on:
+            raise APIError(404, "approvals_disabled", "MIDPLANE_APPROVALS is off.")
+
+    @app.get("/v1/approvals", response_model=ApprovalPage, tags=["approvals"])
+    def list_approvals(
+        status: Literal["pending", "approved", "rejected", "expired", "executed"] = "pending",
+        limit: int = Query(default=50, ge=1, le=100),
+        cursor: str | None = None,
+        key: KeyRecord = Depends(require_key),
+    ) -> ApprovalPage:
+        _require_approvals()
+        try:
+            rows, nxt = approvals.list_approvals(client_id=key.client_id, status=status, cursor=cursor, limit=limit)
+        except ValueError as exc:
+            raise APIError(422, "validation_error", str(exc)) from exc
+        return ApprovalPage(data=[_approval_model(item) for item in rows], next_cursor=nxt, limit=limit)
+
+    @app.get("/v1/approvals/{approval_id}", response_model=ApprovalRecord, tags=["approvals"])
+    def get_approval(approval_id: str, key: KeyRecord = Depends(require_key)) -> ApprovalRecord:
+        _require_approvals()
+        record = approvals.get(approval_id, key.client_id)
+        if record is None:
+            raise APIError(404, "not_found", "Approval not found.")
+        return _approval_model(record)
+
+    @app.post("/v1/approvals/{approval_id}/decision", response_model=ApprovalRecord, tags=["approvals"])
+    def decide_approval(
+        approval_id: str,
+        body: ApprovalDecisionRequest,
+        key: KeyRecord = Depends(require_key),
+        owner_credential: str | None = Header(default=None, alias="X-Owner-Credential"),
+    ) -> ApprovalRecord:
+        _require_approvals()
+        verifier = app.state.approval_verifier
+        if verifier is None or not owner_credential:
+            raise APIError(401, "owner_auth_required", "Owner verification is not configured. The decision was refused.")
+        principal = verifier.verify(owner_credential, client_id=key.client_id)
+        if principal is None:
+            raise APIError(401, "owner_auth_required", "Owner credential was not accepted.")
+        try:
+            updated = approvals.decide(
+                approval_id,
+                decision=body.decision,
+                principal=principal,
+                reason=body.reason,
+                digest=body.digest,
+            )
+        except ApprovalForbidden as exc:
+            raise APIError(403, "agent_approval_rejected", str(exc)) from exc
+        except ApprovalConflict as exc:
+            status_code = 404 if exc.code == "not_found" else 409
+            raise APIError(status_code, exc.code, str(exc)) from exc
+        return _approval_model(updated)
+
+    @app.get("/v1/events", response_model=OpsEventPage, tags=["ops"])
+    def list_events(
+        after: str | None = None,
+        limit: int = Query(default=50, ge=1, le=100),
+        _key: KeyRecord = Depends(require_key),
+    ) -> OpsEventPage:
+        rows, nxt = ops.list_after(after, limit)
+        return OpsEventPage(data=rows, next_cursor=nxt, limit=limit)
 
     @app.post("/v1/runs", response_model=CreateRunResponse, status_code=201, tags=["runs"])
     def create_run(body: CreateRunRequest, key: KeyRecord = Depends(require_key)) -> CreateRunResponse:
@@ -605,6 +969,7 @@ def create_app(
         payload = body.input.model_dump()
         payload["task_type"] = body.task_type
         payload["agent"] = body.agent
+        payload["client_id"] = key.client_id
         gateway.insert_run(
             run_id=run_id,
             client_id=key.client_id,
@@ -640,7 +1005,9 @@ def create_app(
                         continue
                     yield _format_sse(event)
                     seen = int(event["id"])
-                if record.status in {"succeeded", "failed"} and all(int(event["id"]) <= seen for event in record.events):
+                if record.status in {"succeeded", "failed", "not_executed"} and all(
+                    int(event["id"]) <= seen for event in record.events
+                ):
                     return
                 if time.monotonic() > deadline:
                     return
