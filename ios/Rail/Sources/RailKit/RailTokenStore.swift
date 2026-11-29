@@ -56,7 +56,7 @@ public struct KeychainRailTokenStore: RailTokenStore {
 
     public init() {}
 
-    public func load() throws -> String? {
+    public func load() throws -> RailDeviceCredential? {
         var query = baseQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
