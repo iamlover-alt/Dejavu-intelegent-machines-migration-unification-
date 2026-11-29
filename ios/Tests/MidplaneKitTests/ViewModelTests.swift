@@ -113,6 +113,40 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(actions.first, .loadStarted(resuming: false))
     }
 
+    func testUnknownTaskTypeUsesAGenericLabelAndAnUnknownRosterEntryIsKept() throws {
+        XCTAssertEqual(TaskTypeLabel.display("code_review"), "Code Review")
+        XCTAssertEqual(TaskTypeLabel.display("schema_agent"), "Schema Agent")
+        XCTAssertEqual(TaskTypeLabel.display(""), "Task")
+
+        let record = Components.Schemas.RunStatusResponse(
+            runId: "run-9",
+            status: .running,
+            taskType: "schema_agent"
+        )
+        let detail = RunDetailReducer.reduce(.idle, .snapshot(record))
+        XCTAssertEqual(detail.taskType, "schema_agent")
+        XCTAssertEqual(TaskTypeLabel.display(detail.taskType ?? ""), "Schema Agent")
+
+        let started = RunEventDecoder.decode(
+            name: Components.Schemas.RunEvent.EventPayload.run_started.rawValue,
+            data: #"{"at":"2026-11-25T00:00:00Z","run_id":"run-9","task_type":"schema_agent"}"#
+        )
+        guard case .runStarted(let payload) = started else {
+            return XCTFail("expected run.started to decode")
+        }
+        XCTAssertEqual(payload.taskType, "schema_agent")
+
+        let page = Components.Schemas.AgentPage(
+            data: [.init(name: "schema-keeper", title: "Schema Keeper", status: "standby")],
+            nextCursor: nil,
+            limit: 1
+        )
+        let agents = AgentsReducer.apply(.empty, page: page, appending: false)
+        XCTAssertEqual(agents.rows.map(\.name), ["schema-keeper"])
+        XCTAssertEqual(agents.rows.map(\.title), ["Schema Keeper"])
+        XCTAssertEqual(agents.rows.map(\.status), ["standby"])
+    }
+
     func testAgentsPagingAppendsAndClearsTheCursor() async throws {
         let client = MockMidplaneClient()
         var state = AgentsState.empty

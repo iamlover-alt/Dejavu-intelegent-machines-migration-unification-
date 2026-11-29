@@ -18,7 +18,7 @@ struct RunDetailView: View {
                     StatusBadge(status: state.status)
                 }
                 if let taskType = state.taskType {
-                    LabeledValue(label: "Task", value: taskType)
+                    LabeledValue(label: "Task", value: TaskTypeLabel.display(taskType))
                 }
                 if let clientRef = state.clientRef {
                     LabeledValue(label: "Client ref", value: clientRef)

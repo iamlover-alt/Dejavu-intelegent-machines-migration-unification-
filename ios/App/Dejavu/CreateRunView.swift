@@ -11,7 +11,7 @@ struct CreateRunView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("v0 accepts one task type, code_review. You send the diff. The server sets source to app and chooses the model and tools.")
+                Text("This form sends code_review. You send the diff. The server sets source to app and chooses the model and tools. A run may report another task type, and that label is shown as-is.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink.opacity(0.72))
 

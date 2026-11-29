@@ -208,7 +208,9 @@ public actor MockMidplaneClient: MidplaneClient {
         var status: String
     }
 
-    /// Copy of `midplane/gateway/roster.json`. The cursor is opaque to callers.
+    /// Sample pages for offline mode, copied from `midplane/gateway/roster.json`.
+    /// Callers render every entry. These names are not a closed set of roles.
+    /// The cursor is opaque to callers.
     private static let roster: [RosterEntry] = [
         RosterEntry(name: "bot-builder", title: "Bot Builder", status: "active"),
         RosterEntry(name: "storefront", title: "Storefront", status: "active"),

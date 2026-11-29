@@ -355,6 +355,8 @@ public enum RunDetailLoader {
 }
 
 public struct AgentsState: Equatable, Sendable {
+    /// One `GET /v1/agents` entry. The contract fields are name, title, and status.
+    /// `id` is only the SwiftUI row identity, taken from `name`. The spec has no id or kind.
     public struct Row: Equatable, Sendable, Identifiable {
         public var name: String
         public var title: String

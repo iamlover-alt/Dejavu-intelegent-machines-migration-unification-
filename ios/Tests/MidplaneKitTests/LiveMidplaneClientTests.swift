@@ -101,6 +101,37 @@ final class LiveMidplaneClientTests: XCTestCase {
         }
     }
 
+    func testUnknownTaskTypeAndRosterEntryDecode() async throws {
+        let transport = ScriptedTransport { request, _ in
+            if request.path?.contains("/v1/runs/") == true {
+                let payload = """
+                {"run_id":"run-9","status":"running","task_type":"schema_agent","result":null,"episode_id":null,"client_ref":null,"error":null}
+                """
+                return (200, Data(payload.utf8), "application/json")
+            }
+            let payload = """
+            {"data":[{"name":"schema-keeper","title":"Schema Keeper","status":"standby"}],"next_cursor":null,"limit":1}
+            """
+            return (200, Data(payload.utf8), "application/json")
+        }
+        let client = LiveMidplaneClient(
+            keyStore: InMemoryAPIKeyStore(key: "secret-token"),
+            transport: transport
+        )
+        let run = try await client.getRun(id: "run-9")
+        XCTAssertEqual(run.taskType, "schema_agent")
+        XCTAssertEqual(TaskTypeLabel.display(run.taskType), "Schema Agent")
+        let detail = RunDetailReducer.reduce(.idle, .snapshot(run))
+        XCTAssertEqual(detail.taskType, "schema_agent")
+
+        let page = try await client.listAgents(limit: 1, cursor: nil)
+        let agents = AgentsReducer.apply(.empty, page: page, appending: false)
+        XCTAssertEqual(
+            agents.rows,
+            [AgentsState.Row(name: "schema-keeper", title: "Schema Keeper", status: "standby")]
+        )
+    }
+
     func testGetRunDecodesNullableFields() async throws {
         let payload = """
         {"run_id":"run-1","status":"succeeded","result":{"summary":"done"},"episode_id":"episode-1","task_type":"code_review","client_ref":"draft-1","error":null}

@@ -7,7 +7,7 @@ struct AgentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("The roster is paged with limit and cursor. The order is the gateway roster.")
+                Text("This list is whatever GET /v1/agents returns, paged with limit and cursor.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink.opacity(0.7))
                 if let failure = model.agents.failure {

@@ -167,7 +167,7 @@ struct AgentRowView: View {
             Spacer()
             Text(agent.status)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.pine)
+                .foregroundStyle(Theme.ink.opacity(0.7))
         }
         .padding(12)
         .background(Theme.card)
