@@ -12,6 +12,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - Approval records, audit rows, and the three approval routes. They are off unless `MIDPLANE_APPROVALS` is set, and the decision route fails closed without an owner verifier.
 - Ops events in a local outbox, `GET /v1/events`, HMAC signing, and a webhook pump that does not start unless `MIDPLANE_RAIL_EVENTS_URL` is set.
 - Paper-only trading. The approval queue refuses brokerage and live-money payloads. `real_money` is false on every connector.
+- On 2026-11-28 William decided the consent gate blocks until consent is recorded. `CLEARANCE_CONSENT_MODE` defaults to `block`. `warn` is a non-default test switch, not the operating mode.
 
 ## Stubbed
 
@@ -22,7 +23,6 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - Rail's urllib transport exists and is unused in CI. The ingest URL is documented, not configured.
 - Clearance's seven run states (`queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`) are names in the episode output. Clearance has not built them.
 - Desk defaults classify deploy, post, and publish. Spend is any step that calls a vendor API or uses credits. Which vendors charge is an open question.
-- `CLEARANCE_CONSENT_MODE` defaults to `block` as a fail-safe. Whether block or warn is the product behavior is TBD pending William.
 
 ## Blocked
 
@@ -36,7 +36,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 ## Next
 
 1. Merge the stack in order. Do not deploy from this change.
-2. Clearance ships the CLI, then HTTP, behind `ClearanceTransport`. Until that transport executes steps, the action and consent gates stay idle. William decides whether `CLEARANCE_CONSENT_MODE` stays `block`.
+2. Clearance ships the CLI, then HTTP, behind `ClearanceTransport`. Until that transport executes steps, the action and consent gates stay idle. When they run, a missing consent blocks.
 3. Rail adds the ingest route. This side will post every event. Then set `MIDPLANE_RAIL_EVENTS_URL`, the bearer token, and the signing secret outside the repo.
 4. NodeOS exposes an advisory call that returns the signal fields and nothing else. Keep `MIDPLANE_NODEOS` off until that exists.
 5. Replace `FakeOwnerVerifier` with device-bound owner auth. Until William confirms the approve tap, leave `MIDPLANE_APPROVALS` off in any shared environment.

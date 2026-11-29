@@ -91,7 +91,7 @@ Gates follow what the step does, not which desk ran it. Desk defaults apply when
 
 A step can name its own action. That wins over the desk default.
 
-Faces, voices, and recordings (`deepswap`, `eleven`, `did`, `cleanup`, `otter`) need a consent record before the step can run: subject, scope, who recorded it, when, and the step digest. `CLEARANCE_CONSENT_MODE` is `block` or `warn`. The code defaults to `block`, the fail-safe. Whether block or warn is the product behavior is TBD pending William. In block mode a missing consent skips that step and the steps after it. In warn mode the step continues and the episode carries a warning. A rejected approval is also `skipped`.
+Faces, voices, and recordings (`deepswap`, `eleven`, `did`, `cleanup`, `otter`) need a consent record before the step can run: subject, scope, who recorded it, when, and the step digest. On 2026-11-28 William decided that the gate blocks the step until that record is present. `CLEARANCE_CONSENT_MODE` defaults to `block`. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is a non-default switch kept for tests: set explicitly, it records a warning and does not hold the step. It is not the operating mode.
 
 These gates do not fire while the transport is still the stub. They fire only once a transport actually executes steps. Recording a plan with the fake adapter does not open an approval and does not hold a consent desk.
 

@@ -30,7 +30,8 @@ CONSENT_DESKS = frozenset({"deepswap", "eleven", "did", "cleanup", "otter"})
 _ACTIONS = ("deploy", "post", "publish", "spend")
 
 # Proposed Clearance-owned states. Not built in that repo. Documented only.
-# skipped is a held or rejected step. The product default for consent is TBD.
+# skipped is a held or rejected step.
+# William decided on 2026-11-28 that consent blocks until it is recorded.
 PROPOSED_STATES = (
     "queued",
     "running",
@@ -168,7 +169,10 @@ class ConsentRecord:
 
 
 def consent_mode_from_env(env: Mapping[str, str] | None = None) -> str:
-    """Fail-safe is block. The product choice of block versus warn is TBD pending William."""
+    """Block until consent is recorded. William decided this on 2026-11-28.
+
+    ``warn`` is a non-default override used by tests. Anything else blocks.
+    """
 
     source = os.environ if env is None else env
     raw = source.get("CLEARANCE_CONSENT_MODE", "block").strip().lower()
@@ -388,7 +392,8 @@ def perform_clearance(
         "gates_applied": executes,
         "consent_mode": mode,
         "consent_mode_default": "block",
-        "consent_mode_decision": "tbd",
+        "consent_decided_by": "William",
+        "consent_decided_on": "2026-11-28",
         "steps": recorded,
         "files": [{"path": item.path, "content_digest": sha256_text(item.content)} for item in result.files],
         "transport": "tbd",

@@ -233,7 +233,9 @@ def test_consent_block_skips_and_warn_does_not(tmp_path):
     assert warned.output["proposed_state"] == "completed"
     assert allowed.output["proposed_state"] == "completed"
     assert allowed.output["steps"][0]["consent_warning"] is None
-    assert allowed.output["consent_mode_decision"] == "tbd"
+    assert allowed.output["consent_mode_default"] == "block"
+    assert allowed.output["consent_decided_by"] == "William"
+    assert allowed.output["consent_decided_on"] == "2026-11-28"
 
 
 def test_nodeos_prior_is_off_by_default_and_advisory_only(tmp_path):
