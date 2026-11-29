@@ -7,6 +7,7 @@ mid-plane can reject unknown desks. They are not the workflow templates.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +17,10 @@ from midplane.ids import new_ulid, sha256_text
 from midplane.integrations.approvals import ApprovalDisabled, ApprovalQueue
 from midplane.store import episode_timestamp
 
-# Desk defaults for what a step does. The gate follows the action, not the desk.
-# A step can name its own action. That name is added; it does not drop spend.
+logger = logging.getLogger(__name__)
+
+# Desk defaults for what a step does. A declared action is added to the default.
+# It does not replace the default, and it does not remove consent or spend.
 DESK_ACTION_DEFAULTS = {
     "replit": "deploy",
     "bolt": "deploy",
@@ -33,7 +36,7 @@ SPEND_EXEMPT: frozenset[str] = frozenset()
 _ACTIONS = ("deploy", "post", "publish", "spend")
 
 # Proposed Clearance-owned states. Not built in that repo. Documented only.
-# skipped is a held or rejected step.
+# skipped is a held or rejected step. not_executed means the transport never ran.
 PROPOSED_STATES = (
     "queued",
     "running",
@@ -42,6 +45,7 @@ PROPOSED_STATES = (
     "completed",
     "failed",
     "skipped",
+    "not_executed",
 )
 
 
@@ -155,8 +159,9 @@ def known_agent_ids() -> frozenset[str]:
 
 @dataclass(frozen=True)
 class ConsentRecord:
-    """Recorded consent for a face, voice, or recording. The digest binds it to one step."""
+    """Recorded consent for one desk, subject, and scope. The digest binds it to one step."""
 
+    agent_id: str
     subject: str
     scope: str
     recorded_by: str
@@ -166,22 +171,51 @@ class ConsentRecord:
     def complete(self) -> bool:
         return all(
             str(getattr(self, name) or "").strip()
-            for name in ("subject", "scope", "recorded_by", "recorded_at", "digest")
+            for name in ("agent_id", "subject", "scope", "recorded_by", "recorded_at", "digest")
         )
+
+
+class ConsentModeRefused(RuntimeError):
+    """``CLEARANCE_CONSENT_MODE=warn`` is only allowed when ``MIDPLANE_ENV=test``."""
+
+
+def _env_source(env: Mapping[str, str] | None) -> Mapping[str, str]:
+    return os.environ if env is None else env
+
+
+def _warn_allowed(source: Mapping[str, str]) -> bool:
+    return source.get("MIDPLANE_ENV", "").strip().lower() == "test"
 
 
 def consent_mode_from_env(env: Mapping[str, str] | None = None) -> str:
     """Block until consent is recorded.
 
     Only ``CLEARANCE_CONSENT_MODE`` controls this. A request cannot set it.
-    ``warn`` is a non-default override used by tests. Anything else blocks.
+    ``warn`` is allowed only when ``MIDPLANE_ENV=test``. Outside test it is
+    treated as ``block`` and an error is logged.
     """
 
-    source = os.environ if env is None else env
+    source = _env_source(env)
     raw = source.get("CLEARANCE_CONSENT_MODE", "block").strip().lower()
-    if raw not in {"block", "warn"}:
+    if raw != "warn":
         return "block"
-    return raw
+    if _warn_allowed(source):
+        return "warn"
+    logger.error(
+        "CLEARANCE_CONSENT_MODE=warn is refused outside MIDPLANE_ENV=test; treating it as block"
+    )
+    return "block"
+
+
+def refuse_consent_warn_outside_test(env: Mapping[str, str] | None = None) -> None:
+    """Startup check. ``warn`` must not boot outside the test environment."""
+
+    source = _env_source(env)
+    raw = source.get("CLEARANCE_CONSENT_MODE", "block").strip().lower()
+    if raw == "warn" and not _warn_allowed(source):
+        raise ConsentModeRefused(
+            "CLEARANCE_CONSENT_MODE=warn is refused outside MIDPLANE_ENV=test."
+        )
 
 
 def classify_step(
@@ -192,23 +226,22 @@ def classify_step(
     calls_vendor_api: bool = False,
     uses_credits: bool = False,
 ) -> dict:
-    """Classify what this step does. Desk defaults apply only when the step does not say."""
+    """Classify what this step does. A declared action is added to the desk default."""
 
     actions: list[str] = []
     reasons: list[str] = []
-    declared = (action or "").strip().lower()
-    if declared in _ACTIONS:
-        actions.append(declared)
-        reasons.append("step action")
-    elif agent_id == "notion":
-        if public_share:
-            actions.append("publish")
-            reasons.append("notion page is shared publicly")
+    if agent_id == "notion" and public_share:
+        actions.append("publish")
+        reasons.append("notion page is shared publicly")
     else:
         default = DESK_ACTION_DEFAULTS.get(agent_id)
         if default:
             actions.append(default)
             reasons.append(f"desk default for {agent_id}")
+    declared = (action or "").strip().lower()
+    if declared in _ACTIONS and declared not in actions:
+        actions.append(declared)
+        reasons.append("step action")
     vendor = agent_id in known_agent_ids() or calls_vendor_api or uses_credits
     if vendor and agent_id not in SPEND_EXEMPT and "spend" not in actions:
         actions.append("spend")
@@ -235,27 +268,65 @@ def proposed_state_for_decision(decision: str) -> str:
 
 
 class ConsentRecorder(Protocol):
-    def lookup(self, *, agent_id: str, digest: str) -> ConsentRecord | None:
+    def lookup(
+        self,
+        *,
+        agent_id: str,
+        digest: str,
+        subject: str | None = None,
+        scope: str | None = None,
+    ) -> ConsentRecord | None:
         """Return a verified consent record for this step, or None."""
 
 
 class FakeConsentRecorder:
-    """Test double. A missing recorder fails closed; this one is passed in by tests."""
+    """Test double. A missing recorder fails closed; this one is passed in by tests.
+
+    A record matches only when agent, digest, subject, and scope all agree.
+    Subject and scope are required on the record. Passing them narrows the match.
+    Two records for one agent and digest that differ by subject or scope do not match
+    unless the caller names the subject and scope.
+    """
 
     def __init__(self, records: tuple[ConsentRecord, ...] = ()) -> None:
         self._records = tuple(records)
 
-    def lookup(self, *, agent_id: str, digest: str) -> ConsentRecord | None:
+    def lookup(
+        self,
+        *,
+        agent_id: str,
+        digest: str,
+        subject: str | None = None,
+        scope: str | None = None,
+    ) -> ConsentRecord | None:
+        found: list[ConsentRecord] = []
         for record in self._records:
-            if record.complete() and record.digest == digest:
-                return record
-        return None
+            if not record.complete() or record.agent_id != agent_id or record.digest != digest:
+                continue
+            if subject is not None and record.subject != subject:
+                continue
+            if scope is not None and record.scope != scope:
+                continue
+            found.append(record)
+        if subject is None or scope is None:
+            identities = {(item.subject, item.scope) for item in found}
+            if len(identities) != 1:
+                return None
+            return found[0]
+        if len(found) != 1:
+            return None
+        return found[0]
 
 
 def _recorded_consent(recorder: ConsentRecorder | None, *, agent_id: str, digest: str) -> ConsentRecord | None:
     if recorder is None:
         return None
-    return recorder.lookup(agent_id=agent_id, digest=digest)
+    record = recorder.lookup(agent_id=agent_id, digest=digest)
+    if record is None or record.agent_id != agent_id:
+        return None
+    if not record.subject.strip() or not record.scope.strip():
+        return None
+    return record
 
 
 def _as_bool(value: object) -> bool:
@@ -325,11 +396,11 @@ def perform_clearance(
             calls_vendor_api=_as_bool(flags.get("calls_vendor_api")),
             uses_credits=_as_bool(flags.get("uses_credits")),
         )
-        step_state = "recorded"
+        step_state = "not_executed"
         step_approval_ids: list[str] = []
         warning = None
         if not executes:
-            step_state = "recorded"
+            step_state = "not_executed"
         elif held:
             step_state = "skipped"
         else:
@@ -382,7 +453,7 @@ def perform_clearance(
                 "step_id": step_id,
                 "trace_id": step_id,
                 "outcome": step_state,
-                "proposed_state": step_state if executes else "recorded",
+                "proposed_state": step_state,
                 "at": episode_timestamp(),
             }
         )
@@ -395,21 +466,26 @@ def perform_clearance(
                 "actions": list(classification["actions"]),
                 "needs_consent": classification["needs_consent"],
                 "classification_reasons": list(classification["reasons"]),
-                "proposed_state": step_state if executes else "recorded",
+                "proposed_state": step_state,
                 "approval_ids": step_approval_ids,
                 "consent_warning": warning,
             }
         )
     if not executes:
-        proposed = "completed"
+        proposed = "not_executed"
+        gate_status = "not_enforced"
     elif held:
         proposed = "skipped"
+        gate_status = "enforced"
     elif awaiting:
         proposed = "awaiting_approval"
+        gate_status = "enforced"
     else:
         proposed = "completed"
+        gate_status = "enforced"
     output = {
         "proposed_state": proposed,
+        "gate_status": gate_status,
         "state_owner": "clearance",
         "states_built": False,
         "states": list(PROPOSED_STATES),

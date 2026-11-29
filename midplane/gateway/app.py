@@ -37,7 +37,7 @@ from midplane.integrations.approvals import (
     ApprovalQueue,
     approvals_enabled_from_env,
 )
-from midplane.integrations.clearance import parse_clearance_run
+from midplane.integrations.clearance import parse_clearance_run, refuse_consent_warn_outside_test
 from midplane.integrations.nodeos import nodeos_enabled_from_env
 from midplane.integrations.rail import cloud_event, rail_events_url
 from midplane.ops.health import graph_summary, liveness, run_readiness
@@ -483,6 +483,7 @@ def create_app(
     approvals_enabled: bool | None = None,
     nodeos_enabled: bool | None = None,
 ) -> FastAPI:
+    refuse_consent_warn_outside_test()
     url = database_url if database_url is not None else resolve_database_url()
     limit = (
         rate_limit_per_minute
@@ -734,7 +735,7 @@ def create_app(
                                 "at": at,
                             },
                         )
-                        if output.get("proposed_state") not in {"awaiting_approval", "skipped"}:
+                        if output.get("proposed_state") not in {"awaiting_approval", "skipped", "not_executed"}:
                             _emit(
                                 "midplane.run.completed",
                                 "info",

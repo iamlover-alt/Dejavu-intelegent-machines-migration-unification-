@@ -12,7 +12,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - Approval records, audit rows, and the three approval routes. `MIDPLANE_APPROVALS` must stay off in shared environments until a device-bound owner verifier ships. `FakeOwnerVerifier` loads only when `MIDPLANE_ENV=test`. The decision route fails closed without a verifier.
 - Ops events in a local outbox, `GET /v1/events`, HMAC signing, and a webhook pump that does not start unless `MIDPLANE_RAIL_EVENTS_URL` is set.
 - Paper-only trading. The approval queue refuses brokerage and live-money payloads. `real_money` is false on every connector.
-- Owner decision 2026-11-28: block until consent is recorded (given directly to Platform Architect). `CLEARANCE_CONSENT_MODE` defaults to `block`. A request cannot weaken it. Consent comes from a `ConsentRecorder`; with none configured the step stays held.
+- Owner decision 2026-11-28: block until consent is recorded. William chose this directly in Platform Architect's chat. `CLEARANCE_CONSENT_MODE` defaults to `block`. A request cannot weaken it. `warn` is refused outside `MIDPLANE_ENV=test`. Consent comes from a `ConsentRecorder`; with none configured the step stays held.
 
 ## Stubbed
 
@@ -21,7 +21,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - `FakeNodeOSField` returns numeric signals. It is not the `dejavu` simulator and not `synthetic-brain-os`.
 - `FakeOwnerVerifier` is the test credential. It refuses to load unless `MIDPLANE_ENV=test`. Device-bound auth is still the missing production verifier.
 - Rail's urllib transport exists and is unused in CI. The ingest URL is documented, not configured.
-- Clearance's seven run states (`queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`) are names in the episode output. Clearance has not built them.
+- Clearance's run states (`queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`, `not_executed`) are names in the episode output. Clearance has not built them. A run with no `transport_executes` is `not_executed` and `gate_status` `not_enforced`.
 - Desk defaults classify deploy, post, and publish. Every vendor desk is spend until a reviewed allowlist exempts it. That list is empty. `sadtalker`, `kling`, and `runway` stay consent-gated until reviewed.
 
 ## Blocked
@@ -32,6 +32,11 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - Clearance has no HTTP or CLI entrypoint, no run states, and no events.
 - `synthetic-brain-os` has no implementation. `dejavu`'s NodeOS engine has no request API.
 - The iOS approve tap is proposed only. It needs William's direct confirmation. An agent cannot relay that approval.
+
+## Still open
+
+- A verified `ConsentRecorder`. The protocol and the test fake exist. No production recorder is configured, so a consent step stays held.
+- A device-bound owner verifier. `FakeOwnerVerifier` is for tests only and refuses to load unless `MIDPLANE_ENV=test`.
 
 ## Next
 

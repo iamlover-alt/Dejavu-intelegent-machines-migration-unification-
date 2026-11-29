@@ -10,6 +10,7 @@ Snapshots live in `contracts/snapshots/`. They are the compatibility baseline.
 | `ops-event-v0.schema.json` | The CloudEvent envelope sent to Rail and served from `GET /v1/events` |
 | `agents-v0.json` | `GET /v1/agents` rows (`id`, `name`, `kind`, `status`, `title`) |
 | `connectors-v0.json` | Connector name, kind, status, and `real_money` |
+| `clearance-states-v0.json` | Proposed Clearance run states, including `not_executed` |
 
 `openapi/midplane-v0.yaml` is the same document as the OpenAPI snapshot. CI fails if the served schema and that file differ. Regenerate both together.
 

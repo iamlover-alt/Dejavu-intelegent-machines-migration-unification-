@@ -19,6 +19,7 @@ TRACE_SNAPSHOT = "decision-trace-v0.schema.json"
 OPS_SNAPSHOT = "ops-event-v0.schema.json"
 AGENTS_SNAPSHOT = "agents-v0.json"
 CONNECTORS_SNAPSHOT = "connectors-v0.json"
+CLEARANCE_STATES_SNAPSHOT = "clearance-states-v0.json"
 
 
 @dataclass(frozen=True)
@@ -214,6 +215,12 @@ def live_agents() -> list[dict]:
     return rows
 
 
+def live_clearance_states() -> list[str]:
+    from midplane.integrations.clearance import PROPOSED_STATES
+
+    return list(PROPOSED_STATES)
+
+
 def live_connectors() -> list[dict]:
     from midplane.connectors import load_connector_registry
 
@@ -243,6 +250,7 @@ def collect_report(root: Path | None = None) -> Report:
     report.extend(_schema_report(snap / OPS_SNAPSHOT, ops_event_schema(), "ops-event", "internal"))
     report.extend(_list_report(snap / AGENTS_SNAPSHOT, live_agents(), "agents", "id", "client"))
     report.extend(_list_report(snap / CONNECTORS_SNAPSHOT, live_connectors(), "connectors", "name", "internal"))
+    report.extend(_clearance_states_report(snap / CLEARANCE_STATES_SNAPSHOT))
     return report
 
 
@@ -253,6 +261,24 @@ def _schema_report(path: Path, live: dict, name: str, audience: str) -> Report:
     if not isinstance(stored, dict):
         return Report()
     return compare_json_schema(stored, live, path=name, audience=audience)
+
+
+def _clearance_states_report(path: Path) -> Report:
+    report = Report()
+    live = live_clearance_states()
+    if not path.is_file():
+        _add(report, "internal", "clearance-states", "snapshot_drift", "clearance state snapshot is missing")
+        return report
+    stored = _read_json(path)
+    if stored != live:
+        _add(
+            report,
+            "internal",
+            "clearance-states",
+            "snapshot_drift",
+            "clearance proposed states differ from the snapshot",
+        )
+    return report
 
 
 def _list_report(path: Path, live: list[dict], name: str, key: str, audience: str) -> Report:
@@ -303,6 +329,7 @@ def write_snapshots(root: Path | None = None) -> list[Path]:
         OPS_SNAPSHOT: ops_event_schema(),
         AGENTS_SNAPSHOT: live_agents(),
         CONNECTORS_SNAPSHOT: live_connectors(),
+        CLEARANCE_STATES_SNAPSHOT: live_clearance_states(),
     }
     for name, payload in targets.items():
         path = snap / name

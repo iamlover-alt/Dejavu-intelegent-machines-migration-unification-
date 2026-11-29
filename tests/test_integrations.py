@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
+from pathlib import Path
 
+from midplane.gateway.app import create_app
 from midplane.graph import run_review
 from midplane.integrations.approvals import ApprovalQueue
 from midplane.integrations.clearance import (
@@ -9,6 +12,7 @@ from midplane.integrations.clearance import (
     ClearanceRun,
     ClearanceTransportUnavailable,
     ClearanceValidation,
+    ConsentModeRefused,
     ConsentRecord,
     FakeClearanceAdapter,
     FakeConsentRecorder,
@@ -19,6 +23,7 @@ from midplane.integrations.clearance import (
     parse_clearance_run,
     perform_clearance,
     proposed_state_for_decision,
+    refuse_consent_warn_outside_test,
 )
 from midplane.integrations.nodeos import FakeNodeOSField
 from midplane.models import FakeModelProvider
@@ -75,7 +80,8 @@ def test_clearance_records_digests_and_not_handoff_text(tmp_path):
     assert [item["agent_id"] for item in steps] == ["perplexity", "napkin"]
     assert steps[0]["title"] == "perplexity step 1"
     assert len(steps[0]["handoff_digest"]) == 64
-    assert result.episode.outputs["proposed_state"] == "completed"
+    assert result.episode.outputs["proposed_state"] == "not_executed"
+    assert result.episode.outputs["gate_status"] == "not_enforced"
     assert [event["node"] for event in result.episode.trace if event.get("event") == "end"] == [
         "supervisor",
         "router",
@@ -98,7 +104,11 @@ def test_gated_clearance_step_opens_an_approval_and_stays_off_without_the_flag(t
             client_id="ios-dev",
         )
         assert idle.output["gates_applied"] is False
+        assert idle.output["proposed_state"] == "not_executed"
+        assert idle.output["gate_status"] == "not_enforced"
         assert idle.output["approval_ids"] == []
+        assert idle.output["states"] == list(PROPOSED_STATES)
+        assert [step["proposed_state"] for step in idle.output["steps"]] == ["not_executed", "not_executed"]
         blocked = perform_clearance(
             {"brief": "Ship it", "agent_ids": ["perplexity", "replit"], "transport_executes": True},
             run_id="run-blocked",
@@ -161,15 +171,26 @@ def test_step_classification_follows_the_action():
     explicit = classify_step("perplexity", action="post")
     assert explicit["actions"] == ["post", "spend"]
     assert explicit["reasons"][0] == "step action"
+    assert classify_step("replit", action="post")["actions"] == ["deploy", "post", "spend"]
+    assert classify_step("bolt", action="spend")["actions"] == ["deploy", "spend"]
+    declared = classify_step("sadtalker", action="publish")
+    assert declared["needs_consent"] is True
+    assert declared["actions"] == ["publish", "spend"]
+    assert classify_step("kling", action="spend")["needs_consent"] is True
+    assert "spend" in classify_step("runway", action="post")["actions"]
 
 
 def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_path, monkeypatch):
     assert consent_mode_from_env({}) == "block"
-    assert consent_mode_from_env({"CLEARANCE_CONSENT_MODE": "warn"}) == "warn"
+    assert consent_mode_from_env({"CLEARANCE_CONSENT_MODE": "warn"}) == "block"
+    assert consent_mode_from_env({"CLEARANCE_CONSENT_MODE": "warn", "MIDPLANE_ENV": "test"}) == "warn"
     assert consent_mode_from_env({"CLEARANCE_CONSENT_MODE": "nope"}) == "block"
     assert proposed_state_for_decision("reject") == "skipped"
     assert "skipped" in PROPOSED_STATES
-    assert len(PROPOSED_STATES) == 7
+    assert "not_executed" in PROPOSED_STATES
+    assert len(PROPOSED_STATES) == 8
+    snapshot = json.loads(Path("contracts/snapshots/clearance-states-v0.json").read_text(encoding="utf-8"))
+    assert snapshot == list(PROPOSED_STATES)
     url = f"sqlite:///{tmp_path / 'ops.sqlite'}"
     queue = ApprovalQueue(url, enabled=True)
     monkeypatch.delenv("CLEARANCE_CONSENT_MODE", raising=False)
@@ -200,6 +221,7 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
         recorder = FakeConsentRecorder(
             (
                 ConsentRecord(
+                    agent_id="otter",
                     subject="the speaker",
                     scope="otter transcript of this brief",
                     recorded_by="owner-1",
@@ -217,6 +239,7 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
             client_id="ios-dev",
             recorder=recorder,
         )
+        monkeypatch.setenv("MIDPLANE_ENV", "test")
         monkeypatch.setenv("CLEARANCE_CONSENT_MODE", "warn")
         warned = perform_clearance(
             {"brief": "Read this aloud", "agent_ids": ["otter"], "transport_executes": True, "consent_mode": "block"},
@@ -239,6 +262,86 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
     assert warned.output["steps"][0]["needs_consent"] is True
     assert warned.output["steps"][0]["proposed_state"] != "skipped"
     assert "warn" in warned.output["steps"][0]["consent_warning"]
+
+
+def test_fake_consent_recorder_matches_agent_subject_and_scope():
+    digest = "a" * 64
+    speaker = ConsentRecord(
+        agent_id="otter",
+        subject="the speaker",
+        scope="otter transcript of this brief",
+        recorded_by="owner-1",
+        recorded_at="2026-11-29T00:00:00.000000Z",
+        digest=digest,
+    )
+    other_agent = ConsentRecord(
+        agent_id="eleven",
+        subject="the speaker",
+        scope="otter transcript of this brief",
+        recorded_by="owner-1",
+        recorded_at="2026-11-29T00:00:00.000000Z",
+        digest=digest,
+    )
+    other_subject = ConsentRecord(
+        agent_id="otter",
+        subject="someone else",
+        scope="otter transcript of this brief",
+        recorded_by="owner-1",
+        recorded_at="2026-11-29T00:00:00.000000Z",
+        digest=digest,
+    )
+    other_scope = ConsentRecord(
+        agent_id="otter",
+        subject="the speaker",
+        scope="a different recording",
+        recorded_by="owner-1",
+        recorded_at="2026-11-29T00:00:00.000000Z",
+        digest=digest,
+    )
+    recorder = FakeConsentRecorder((speaker, other_agent, other_subject, other_scope))
+    assert recorder.lookup(
+        agent_id="otter",
+        subject="the speaker",
+        scope="otter transcript of this brief",
+        digest=digest,
+    ) == speaker
+    assert recorder.lookup(
+        agent_id="eleven",
+        subject="the speaker",
+        scope="otter transcript of this brief",
+        digest=digest,
+    ) == other_agent
+    assert recorder.lookup(
+        agent_id="otter",
+        subject="someone else",
+        scope="otter transcript of this brief",
+        digest=digest,
+    ) == other_subject
+    assert recorder.lookup(agent_id="otter", subject="the speaker", scope="nope", digest=digest) is None
+    assert recorder.lookup(agent_id="otter", digest=digest) is None
+
+
+def test_warn_consent_mode_is_refused_outside_test(tmp_path, monkeypatch, caplog):
+    monkeypatch.delenv("MIDPLANE_ENV", raising=False)
+    monkeypatch.setenv("CLEARANCE_CONSENT_MODE", "warn")
+    with caplog.at_level(logging.ERROR):
+        assert consent_mode_from_env() == "block"
+    assert "warn" in caplog.text
+    try:
+        refuse_consent_warn_outside_test()
+    except ConsentModeRefused as exc:
+        assert "MIDPLANE_ENV" in str(exc)
+    else:
+        raise AssertionError("warn was accepted outside test")
+    try:
+        create_app(database_url=f"sqlite:///{tmp_path / 'refused.sqlite'}")
+    except ConsentModeRefused:
+        pass
+    else:
+        raise AssertionError("the app started with warn outside test")
+    monkeypatch.setenv("MIDPLANE_ENV", "test")
+    assert consent_mode_from_env() == "warn"
+    refuse_consent_warn_outside_test()
 
 
 def test_each_gated_action_gets_its_own_approval(tmp_path):

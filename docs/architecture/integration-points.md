@@ -69,7 +69,7 @@ Episode recording:
 - Each step is an episode event with `agent_id` and `title`.
 - Handoff text and file contents are stored only as SHA-256 digests.
 
-Run states are not built in Clearance. All seven are proposed and Clearance-owned: `queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, and `skipped`. `skipped` is a held or rejected step. The mid-plane maps them like this:
+Run states are not built in Clearance. All eight are proposed and Clearance-owned: `queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`, and `not_executed`. `skipped` is a held or rejected step. `not_executed` means the transport never sent execute, so the gates did not run. The mid-plane maps them like this:
 
 | Proposed state | Where it shows up |
 | --- | --- |
@@ -79,8 +79,9 @@ Run states are not built in Clearance. All seven are proposed and Clearance-owne
 | `completed` | `midplane.run.completed` when the transport finished with nothing waiting or skipped |
 | `failed` | `midplane.run.failed` |
 | `skipped` | a held or rejected step. The run is not `midplane.run.completed` |
+| `not_executed` | the transport did not send execute. `gate_status` is `not_enforced`. The run is not `midplane.run.completed` |
 
-Gates follow what the step does, not which desk ran it. Desk defaults apply when the step does not name an action:
+Gates follow what the step does, not which desk ran it. A declared action is added to the desk default. It never replaces that default:
 
 | Action | Desk default |
 | --- | --- |
@@ -89,7 +90,7 @@ Gates follow what the step does, not which desk ran it. Desk defaults apply when
 | `publish` | `gamma`. `notion` only when the step sets a public-share flag |
 | `spend` | every desk that calls a vendor, unless it is on the reviewed allowlist. That list starts empty. |
 
-A step can name an extra action. Naming one does not remove spend.
+A declared action is added beside the desk default. Naming `post` on `replit` is `deploy`, `post`, and `spend`. Naming `spend` on `bolt` is `deploy` and `spend`. A declaration cannot remove consent or spend.
 
 Every catalog desk counts as spend until a review adds it to the allowlist. Which vendors should be exempt is open because the list is empty.
 
@@ -97,9 +98,9 @@ Faces, voices, and recordings (`deepswap`, `eleven`, `did`, `cleanup`, `otter`) 
 
 Consent is a record of subject, scope, who recorded it, when, and the step digest. It comes from a `ConsentRecorder`. A request body cannot carry it. With no recorder configured the step stays held.
 
-Owner decision 2026-11-28: block until consent is recorded (given directly to Platform Architect). `CLEARANCE_CONSENT_MODE` defaults to `block`, and a request cannot set another mode. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is a non-default setting used by tests: when a recorder is configured and the setting is `warn`, a missing record does not hold the step. It is not the operating mode. No recorder still holds the step.
+Owner decision 2026-11-28: block until consent is recorded. William chose this directly in Platform Architect's chat. `CLEARANCE_CONSENT_MODE` defaults to `block`, and a request cannot set another mode. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is allowed only when `MIDPLANE_ENV=test`. Outside test, startup refuses it, and a read of the setting treats it as `block` and logs an error. When a recorder is configured and the setting is `warn`, a missing record does not hold the step. It is not the operating mode. No recorder still holds the step. The test recorder matches agent, subject, and scope together with the step digest.
 
-Gates enforce only once a transport sends execute (`transport_executes`). Recording a plan with the fake adapter does not open an approval and does not hold a consent desk. Each gated action on a step gets its own approval.
+Gates enforce only once a transport sends execute (`transport_executes`). A run that never executes reports `not_executed` and `gate_status` `not_enforced`. It does not report `completed`. Recording a plan with the fake adapter does not open an approval and does not hold a consent desk. Each gated action on a step gets its own approval.
 
 Clearance keeps the workflow, the catalog, and the presets.
 
