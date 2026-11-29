@@ -184,6 +184,8 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(state.source, "app")
         XCTAssertEqual(state.outcome, "success")
         XCTAssertEqual(state.qualityScore, "0.5")
+        XCTAssertEqual(state.scoreVersion, "heuristic-v0")
+        XCTAssertEqual(state.createdAt, "2026-11-25T00:00:00.000000Z")
         XCTAssertEqual(state.latencyMS, 1280)
         XCTAssertTrue(state.outputs?.contains("findings") == true)
         XCTAssertTrue(state.cost?.contains("total_usd") == true)

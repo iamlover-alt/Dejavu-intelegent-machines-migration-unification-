@@ -29,7 +29,7 @@ public actor MockMidplaneClient: MidplaneClient {
     ) async throws -> Components.Schemas.CreateRunResponse {
         let requestID = nextRequestID()
         noteAuthenticatedCall()
-        let diff = body.input.diff.trimmingCharacters(in: .whitespacesAndNewlines)
+        let diff = WireValue.string(body.input.diff).trimmingCharacters(in: .whitespacesAndNewlines)
         if diff.isEmpty {
             throw GatewayFailure(
                 statusCode: 422,
@@ -52,8 +52,8 @@ public actor MockMidplaneClient: MidplaneClient {
         let runID = UUID().uuidString.lowercased()
         let storedRef = (ref?.isEmpty == false) ? ref : nil
         runs[runID] = FixtureRun(
-            taskType: body.taskType.rawValue,
-            diff: body.input.diff,
+            taskType: WireValue.taskType(body.taskType),
+            diff: WireValue.string(body.input.diff),
             repo: body.input.repo ?? "local",
             instructions: body.input.instructions ?? "Review this diff.",
             clientRef: storedRef,
@@ -316,6 +316,8 @@ public actor MockMidplaneClient: MidplaneClient {
             latencyMs: 1280,
             outcome: "success",
             qualityScore: 0.5,
+            scoreVersion: "heuristic-v0",
+            createdAt: "2026-11-25T00:00:00.000000Z",
             trace: trace.map(value)
         )
     }
