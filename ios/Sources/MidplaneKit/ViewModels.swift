@@ -173,7 +173,7 @@ public enum CreateRunLoader {
             let clientRef = state.clientRef.trimmingCharacters(in: .whitespacesAndNewlines)
             let created = try await client.createRun(
                 Components.Schemas.CreateRunRequest(
-                    taskType: .codeReview,
+                    taskType: "code_review",
                     input: Components.Schemas.RunInput(
                         diff: state.diff,
                         repo: state.repo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

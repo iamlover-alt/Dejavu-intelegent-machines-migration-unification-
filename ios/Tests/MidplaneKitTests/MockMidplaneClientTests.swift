@@ -30,7 +30,7 @@ final class MockMidplaneClientTests: XCTestCase {
         let client = MockMidplaneClient()
         do {
             _ = try await client.createRun(
-                Components.Schemas.CreateRunRequest(taskType: .codeReview, input: .init(diff: "  "))
+                Components.Schemas.CreateRunRequest(taskType: "code_review", input: .init(diff: "  "))
             )
             XCTFail("expected validation")
         } catch let failure as GatewayFailure {
@@ -159,7 +159,7 @@ final class MockMidplaneClientTests: XCTestCase {
         clientRef: String? = nil
     ) -> Components.Schemas.CreateRunRequest {
         Components.Schemas.CreateRunRequest(
-            taskType: .codeReview,
+            taskType: "code_review",
             input: .init(diff: diff, repo: "demo", instructions: "Look for bugs."),
             clientRef: clientRef
         )
