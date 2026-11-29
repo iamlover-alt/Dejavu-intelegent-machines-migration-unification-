@@ -62,12 +62,23 @@ Writes `train.jsonl` and `eval.jsonl` in that same JSONL shape. The split is a d
 | [Schema agent](docs/architecture/schema-agent.md) | Schema and connector registries, utilization plans, and the schema-agent worker |
 | [Retrieval layer](docs/architecture/retrieval.md) | Local embedder, episode / schema / trace stores, chaining, and `POST /v1/retrieve` |
 | [90-day tracker](docs/plan/90-day-tracker.md) | Placeholder milestones. Replace the rows from `dejavu_90day_plan.xlsx` |
+| [Website agent](docs/agents/website-agent.md) | Dev Guild Squarespace worker: audit, copy, and an implementation guide |
 
 ## How to read
 
 1. [Mid-plane architecture](docs/architecture/mid-plane.md) for the decisions.
 2. [First vertical slice](docs/architecture/first-slice.md) for the build order and the tests that prove it.
 3. [90-day tracker](docs/plan/90-day-tracker.md) for the placeholder plan skeleton.
+4. [Website agent](docs/agents/website-agent.md) for the Squarespace Dev Guild worker.
+
+## Website agent
+
+The website agent is a Dev Guild worker for Squarespace design. It audits a structured site snapshot, writes page copy from a brief, and returns an ordered implementation guide for déjàvuintelligentmachines.com. It does not buy a plan, change DNS, or call an external service. Behavior and tests are in the [website agent doc](docs/agents/website-agent.md).
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest
+```
 
 ## Invariants
 
