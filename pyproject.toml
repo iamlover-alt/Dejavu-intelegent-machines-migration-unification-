@@ -32,7 +32,7 @@ embeddings = [
 include = ["midplane*"]
 
 [tool.setuptools.package-data]
-midplane = ["gateway/roster.json", "prompts/*.md", "connectors/*.yaml", "agents/website/data/*.yaml", "retrieval/connectors.yaml", "integrations/*.json"]
+midplane = ["gateway/roster.json", "gateway/static/*", "prompts/*.md", "connectors/*.yaml", "agents/website/data/*.yaml", "retrieval/connectors.yaml", "integrations/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
