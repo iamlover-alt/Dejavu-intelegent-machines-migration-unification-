@@ -18,7 +18,10 @@
 		A10000000000000000000039 /* EpisodeDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000029 /* EpisodeDetailView.swift */; };
 		A1000000000000000000003A /* DebugSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000002A /* DebugSettingsView.swift */; };
 		A1000000000000000000003B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000002B /* Assets.xcassets */; };
+		A1000000000000000000003C /* RailModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003E /* RailModel.swift */; };
+		A1000000000000000000003D /* RailScreens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003F /* RailScreens.swift */; };
 		A10000000000000000000011 /* MidplaneKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000010 /* MidplaneKit */; };
+		A10000000000000000000012 /* RailKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000013 /* RailKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -34,6 +37,8 @@
 		A10000000000000000000029 /* EpisodeDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeDetailView.swift; sourceTree = "<group>"; };
 		A1000000000000000000002A /* DebugSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSettingsView.swift; sourceTree = "<group>"; };
 		A1000000000000000000002B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1000000000000000000003E /* RailModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RailModel.swift; sourceTree = "<group>"; };
+		A1000000000000000000003F /* RailScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RailScreens.swift; sourceTree = "<group>"; };
 		A1000000000000000000002C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -43,6 +48,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000011 /* MidplaneKit in Frameworks */,
+				A10000000000000000000012 /* RailKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -78,6 +84,8 @@
 				A10000000000000000000028 /* RunDetailView.swift */,
 				A10000000000000000000029 /* EpisodeDetailView.swift */,
 				A1000000000000000000002A /* DebugSettingsView.swift */,
+				A1000000000000000000003E /* RailModel.swift */,
+				A1000000000000000000003F /* RailScreens.swift */,
 				A1000000000000000000002B /* Assets.xcassets */,
 				A1000000000000000000002C /* Info.plist */,
 			);
@@ -102,6 +110,7 @@
 			name = Dejavu;
 			packageProductDependencies = (
 				A10000000000000000000010 /* MidplaneKit */,
+				A10000000000000000000013 /* RailKit */,
 			);
 			productName = Dejavu;
 			productReference = A10000000000000000000006 /* Dejavu.app */;
@@ -128,6 +137,7 @@
 			mainGroup = A10000000000000000000008;
 			packageReferences = (
 				A1000000000000000000000F /* XCLocalSwiftPackageReference ".." */,
+				A10000000000000000000014 /* XCLocalSwiftPackageReference "../Rail" */,
 			);
 			productRefGroup = A10000000000000000000009 /* Products */;
 			projectDirPath = "";
@@ -164,6 +174,8 @@
 				A10000000000000000000038 /* RunDetailView.swift in Sources */,
 				A10000000000000000000039 /* EpisodeDetailView.swift in Sources */,
 				A1000000000000000000003A /* DebugSettingsView.swift in Sources */,
+				A1000000000000000000003C /* RailModel.swift in Sources */,
+				A1000000000000000000003D /* RailScreens.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -291,6 +303,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "..";
 		};
+		A10000000000000000000014 /* XCLocalSwiftPackageReference "../Rail" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../Rail";
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -298,6 +314,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1000000000000000000000F /* XCLocalSwiftPackageReference ".." */;
 			productName = MidplaneKit;
+		};
+		A10000000000000000000013 /* RailKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000014 /* XCLocalSwiftPackageReference "../Rail" */;
+			productName = RailKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
