@@ -17,8 +17,7 @@ from midplane.integrations.approvals import ApprovalDisabled, ApprovalQueue
 from midplane.store import episode_timestamp
 
 # Desk defaults for what a step does. The gate follows the action, not the desk.
-# A step can override the default. Spend is not a desk list: it is any step that
-# calls a vendor API or uses credits. Which vendors charge is still an open question.
+# A step can name its own action. That name is added; it does not drop spend.
 DESK_ACTION_DEFAULTS = {
     "replit": "deploy",
     "bolt": "deploy",
@@ -26,12 +25,15 @@ DESK_ACTION_DEFAULTS = {
     "opus": "post",
     "gamma": "publish",
 }
-CONSENT_DESKS = frozenset({"deepswap", "eleven", "did", "cleanup", "otter"})
+# Faces, voices, recordings, and desks that can generate or alter people.
+# kling, runway, and sadtalker stay here until that list is reviewed.
+CONSENT_DESKS = frozenset({"deepswap", "eleven", "did", "cleanup", "otter", "sadtalker", "kling", "runway"})
+# Reviewed desks that do not count as spend. Empty until a review adds one.
+SPEND_EXEMPT: frozenset[str] = frozenset()
 _ACTIONS = ("deploy", "post", "publish", "spend")
 
 # Proposed Clearance-owned states. Not built in that repo. Documented only.
 # skipped is a held or rejected step.
-# William decided on 2026-11-28 that consent blocks until it is recorded.
 PROPOSED_STATES = (
     "queued",
     "running",
@@ -169,8 +171,9 @@ class ConsentRecord:
 
 
 def consent_mode_from_env(env: Mapping[str, str] | None = None) -> str:
-    """Block until consent is recorded. William decided this on 2026-11-28.
+    """Block until consent is recorded.
 
+    Only ``CLEARANCE_CONSENT_MODE`` controls this. A request cannot set it.
     ``warn`` is a non-default override used by tests. Anything else blocks.
     """
 
@@ -206,9 +209,10 @@ def classify_step(
         if default:
             actions.append(default)
             reasons.append(f"desk default for {agent_id}")
-    if (calls_vendor_api or uses_credits) and "spend" not in actions:
+    vendor = agent_id in known_agent_ids() or calls_vendor_api or uses_credits
+    if vendor and agent_id not in SPEND_EXEMPT and "spend" not in actions:
         actions.append("spend")
-        reasons.append("calls a vendor API or uses credits")
+        reasons.append("vendor call counts as spend until a reviewed allowlist exempts it")
     needs_consent = agent_id in CONSENT_DESKS
     if needs_consent:
         reasons.append("touches a face, voice, or recording")
@@ -230,11 +234,28 @@ def proposed_state_for_decision(decision: str) -> str:
     raise ValueError("decision must be approve or reject")
 
 
-def _consent_for(consents: tuple[ConsentRecord, ...], digest: str) -> ConsentRecord | None:
-    for record in consents:
-        if record.complete() and record.digest == digest:
-            return record
-    return None
+class ConsentRecorder(Protocol):
+    def lookup(self, *, agent_id: str, digest: str) -> ConsentRecord | None:
+        """Return a verified consent record for this step, or None."""
+
+
+class FakeConsentRecorder:
+    """Test double. A missing recorder fails closed; this one is passed in by tests."""
+
+    def __init__(self, records: tuple[ConsentRecord, ...] = ()) -> None:
+        self._records = tuple(records)
+
+    def lookup(self, *, agent_id: str, digest: str) -> ConsentRecord | None:
+        for record in self._records:
+            if record.complete() and record.digest == digest:
+                return record
+        return None
+
+
+def _recorded_consent(recorder: ConsentRecorder | None, *, agent_id: str, digest: str) -> ConsentRecord | None:
+    if recorder is None:
+        return None
+    return recorder.lookup(agent_id=agent_id, digest=digest)
 
 
 def _as_bool(value: object) -> bool:
@@ -267,6 +288,7 @@ def perform_clearance(
     approvals: ApprovalQueue | None,
     approvals_enabled: bool,
     client_id: str,
+    recorder: ConsentRecorder | None = None,
 ) -> ClearanceExecution:
     """Call the adapter and record steps. Workflow logic stays in Clearance."""
 
@@ -283,11 +305,10 @@ def perform_clearance(
             error=str(exc),
             outcome="error",
         )
+    # Gates enforce only when the transport sets transport_executes. A request
+    # cannot set the consent mode or supply consent records.
     executes = _as_bool(task.get("transport_executes"))
-    mode = str(task.get("consent_mode") or consent_mode_from_env()).strip().lower()
-    if mode not in {"block", "warn"}:
-        mode = "block"
-    consents = tuple(_consent_record(item) for item in (task.get("consents") or ()))
+    mode = consent_mode_from_env()
     events: list[dict] = []
     recorded: list[dict] = []
     approval_ids: list[str] = []
@@ -305,7 +326,7 @@ def perform_clearance(
             uses_credits=_as_bool(flags.get("uses_credits")),
         )
         step_state = "recorded"
-        approval_id = None
+        step_approval_ids: list[str] = []
         warning = None
         if not executes:
             step_state = "recorded"
@@ -313,39 +334,42 @@ def perform_clearance(
             step_state = "skipped"
         else:
             step_state = "step_completed"
-            if classification["needs_consent"] and _consent_for(consents, digest) is None:
-                if mode == "block":
-                    step_state = "skipped"
-                    held = True
-                else:
-                    warning = "consent was not recorded; CLEARANCE_CONSENT_MODE=warn does not hold the step"
+            if classification["needs_consent"]:
+                recorded_consent = _recorded_consent(recorder, agent_id=step.agent_id, digest=digest)
+                if recorder is None or recorded_consent is None:
+                    if recorder is None or mode == "block":
+                        step_state = "skipped"
+                        held = True
+                    else:
+                        warning = "consent was not recorded; CLEARANCE_CONSENT_MODE=warn does not hold the step"
             if step_state != "skipped" and classification["actions"]:
-                kind = classification["actions"][0]
-                payload = {
-                    "agent_id": step.agent_id,
-                    "step_id": step_id,
-                    "handoff_digest": digest,
-                    "actions": list(classification["actions"]),
-                }
-                try:
-                    if approvals is None or not approvals_enabled:
-                        raise ApprovalDisabled(
-                            "MIDPLANE_APPROVALS is off. The step was not approved and was not executed."
-                        )
-                    created = approvals.create(
-                        kind=kind,
-                        requester=step.agent_id,
-                        summary=step.title,
-                        payload=payload,
-                        client_id=client_id,
-                        run_id=run_id,
-                        episode_id=run_id,
-                        trace_id=step_id,
+                if approvals is None or not approvals_enabled:
+                    return _failed(
+                        events,
+                        recorded,
+                        "MIDPLANE_APPROVALS is off. The step was not approved and was not executed.",
                     )
+                try:
+                    for kind in classification["actions"]:
+                        created = approvals.create(
+                            kind=kind,
+                            requester=step.agent_id,
+                            summary=step.title,
+                            payload={
+                                "agent_id": step.agent_id,
+                                "step_id": step_id,
+                                "handoff_digest": digest,
+                                "kind": kind,
+                            },
+                            client_id=client_id,
+                            run_id=run_id,
+                            episode_id=run_id,
+                            trace_id=step_id,
+                        )
+                        step_approval_ids.append(created["id"])
                 except ApprovalDisabled as exc:
                     return _failed(events, recorded, str(exc))
-                approval_id = created["id"]
-                approval_ids.append(approval_id)
+                approval_ids.extend(step_approval_ids)
                 awaiting = True
                 step_state = "awaiting_approval"
         events.append(
@@ -372,7 +396,7 @@ def perform_clearance(
                 "needs_consent": classification["needs_consent"],
                 "classification_reasons": list(classification["reasons"]),
                 "proposed_state": step_state if executes else "recorded",
-                "approval_id": approval_id,
+                "approval_ids": step_approval_ids,
                 "consent_warning": warning,
             }
         )
@@ -392,8 +416,6 @@ def perform_clearance(
         "gates_applied": executes,
         "consent_mode": mode,
         "consent_mode_default": "block",
-        "consent_decided_by": "William",
-        "consent_decided_on": "2026-11-28",
         "steps": recorded,
         "files": [{"path": item.path, "content_digest": sha256_text(item.content)} for item in result.files],
         "transport": "tbd",
@@ -401,18 +423,6 @@ def perform_clearance(
         "approval_ids": approval_ids,
     }
     return ClearanceExecution(output=output, step_events=tuple(events), error=None, outcome="success")
-
-
-def _consent_record(item: ConsentRecord | Mapping) -> ConsentRecord:
-    if isinstance(item, ConsentRecord):
-        return item
-    return ConsentRecord(
-        subject=str(item.get("subject") or ""),
-        scope=str(item.get("scope") or ""),
-        recorded_by=str(item.get("recorded_by") or ""),
-        recorded_at=str(item.get("recorded_at") or ""),
-        digest=str(item.get("digest") or ""),
-    )
 
 
 def _failed(events: list[dict], recorded: list[dict], message: str) -> ClearanceExecution:

@@ -117,7 +117,7 @@ class ApprovalVerifier(Protocol):
 
 
 class FakeOwnerVerifier:
-    """Test double. Accepts one configured credential for one client."""
+    """Test double. Refuses to construct unless MIDPLANE_ENV=test."""
 
     def __init__(
         self,
@@ -128,6 +128,8 @@ class FakeOwnerVerifier:
         client_id: str = "ios-dev",
         role: str = "owner",
     ) -> None:
+        if os.environ.get("MIDPLANE_ENV", "").strip().lower() != "test":
+            raise RuntimeError("FakeOwnerVerifier is for tests only. Set MIDPLANE_ENV=test.")
         self.token = token
         self.owner_id = owner_id
         self.device_id = device_id

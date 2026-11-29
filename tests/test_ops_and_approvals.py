@@ -138,7 +138,18 @@ def test_trading_kinds_are_rejected_at_creation(tmp_path):
         ops.close()
 
 
-def test_list_approve_reject_expiry_digest_and_audit(tmp_path):
+def test_fake_owner_verifier_refuses_outside_test(monkeypatch):
+    monkeypatch.delenv("MIDPLANE_ENV", raising=False)
+    try:
+        FakeOwnerVerifier()
+    except RuntimeError as exc:
+        assert "MIDPLANE_ENV" in str(exc)
+    else:
+        raise AssertionError("the test verifier constructed without MIDPLANE_ENV=test")
+
+
+def test_list_approve_reject_expiry_digest_and_audit(tmp_path, monkeypatch):
+    monkeypatch.setenv("MIDPLANE_ENV", "test")
     database = f"sqlite:///{tmp_path / 'gateway.sqlite'}"
     verifier = FakeOwnerVerifier()
     app = create_app(

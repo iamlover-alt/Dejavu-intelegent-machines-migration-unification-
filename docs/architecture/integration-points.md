@@ -27,7 +27,7 @@ Auth v0 is a bearer API key on every path except the four health routes above. E
 
 ### Gated steps
 
-`MIDPLANE_APPROVALS` is off by default. When it is on:
+`MIDPLANE_APPROVALS` is off by default. It must stay off in any shared environment until a device-bound owner verifier ships. `FakeOwnerVerifier` is for tests only and refuses to load unless `MIDPLANE_ENV=test`. When the flag is on:
 
 - `GET /v1/approvals?status=pending` lists pending steps for the caller's client
 - `GET /v1/approvals/{id}` returns one step
@@ -87,13 +87,19 @@ Gates follow what the step does, not which desk ran it. Desk defaults apply when
 | `deploy` | `replit`, `bolt`, `v0` |
 | `post` | `opus` |
 | `publish` | `gamma`. `notion` only when the step sets a public-share flag |
-| `spend` | any step that calls a vendor API or uses credits. Which vendors actually charge is an open question, so this is not a fixed desk list |
+| `spend` | every desk that calls a vendor, unless it is on the reviewed allowlist. That list starts empty. |
 
-A step can name its own action. That wins over the desk default.
+A step can name an extra action. Naming one does not remove spend.
 
-Faces, voices, and recordings (`deepswap`, `eleven`, `did`, `cleanup`, `otter`) need a consent record before the step can run: subject, scope, who recorded it, when, and the step digest. On 2026-11-28 William decided that the gate blocks the step until that record is present. `CLEARANCE_CONSENT_MODE` defaults to `block`. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is a non-default switch kept for tests: set explicitly, it records a warning and does not hold the step. It is not the operating mode.
+Every catalog desk counts as spend until a review adds it to the allowlist. Which vendors should be exempt is open because the list is empty.
 
-These gates do not fire while the transport is still the stub. They fire only once a transport actually executes steps. Recording a plan with the fake adapter does not open an approval and does not hold a consent desk.
+Faces, voices, and recordings (`deepswap`, `eleven`, `did`, `cleanup`, `otter`) need consent before the step can run. `sadtalker`, `kling`, and `runway` are on that list too, because they can generate or alter people. Whether they stay there after review is an open question.
+
+Consent is a record of subject, scope, who recorded it, when, and the step digest. It comes from a `ConsentRecorder`. A request body cannot carry it. With no recorder configured the step stays held.
+
+Owner decision 2026-11-28: block until consent is recorded (given directly to Platform Architect). `CLEARANCE_CONSENT_MODE` defaults to `block`, and a request cannot set another mode. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is a non-default setting used by tests: when a recorder is configured and the setting is `warn`, a missing record does not hold the step. It is not the operating mode. No recorder still holds the step.
+
+Gates enforce only once a transport sends execute (`transport_executes`). Recording a plan with the fake adapter does not open an approval and does not hold a consent desk. Each gated action on a step gets its own approval.
 
 Clearance keeps the workflow, the catalog, and the presets.
 
