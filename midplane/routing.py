@@ -22,13 +22,13 @@ DEFAULT_ROUTE_TABLE = {
     "models": [
         {
             "id": "fake-small",
-            "task_types": ["code_review", "schema_agent"],
+            "task_types": ["code_review", "schema_agent", "clearance"],
             "cost_rank": 0,
             "latency_rank": 0,
         },
         {
             "id": "fake-large",
-            "task_types": ["code_review", "schema_agent"],
+            "task_types": ["code_review", "schema_agent", "clearance"],
             "cost_rank": 1,
             "latency_rank": 1,
         },
@@ -53,6 +53,7 @@ def choose_model(
     budget: Mapping,
     table: Mapping,
     policy: RoutingPolicy | None = None,
+    priors: Mapping | None = None,
 ) -> dict:
     """Select a primary model and one fallback.
 
@@ -70,7 +71,18 @@ def choose_model(
         for model in table.get("models", [])
         if task_type in model.get("task_types", [])
     ]
-    ranked = sorted(eligible, key=lambda model: (model["cost_rank"], model["latency_rank"]))
+
+    def sort_key(model: Mapping) -> tuple:
+        bonus = 0.0
+        if priors:
+            signal = priors.get(model["id"]) or {}
+            if signal:
+                free_energy = float(signal.get("expected_free_energy", 0.0))
+                precision = float(signal.get("precision", 0.0))
+                bonus = precision / (1.0 + max(free_energy, 0.0))
+        return (float(model["cost_rank"]) - bonus, model["latency_rank"])
+
+    ranked = sorted(eligible, key=sort_key)
     criteria = {
         "task_type": task_type,
         "cost": budget["max_cost"],
@@ -123,7 +135,7 @@ def route_table_from_env(env: Mapping[str, str] | None = None) -> dict:
     models = [
         {
             "id": primary,
-            "task_types": ["code_review", "schema_agent"],
+            "task_types": ["code_review", "schema_agent", "clearance"],
             "cost_rank": 0,
             "latency_rank": 0,
         }
@@ -132,7 +144,7 @@ def route_table_from_env(env: Mapping[str, str] | None = None) -> dict:
         models.append(
             {
                 "id": fallback,
-                "task_types": ["code_review", "schema_agent"],
+                "task_types": ["code_review", "schema_agent", "clearance"],
                 "cost_rank": 1,
                 "latency_rank": 1,
             }

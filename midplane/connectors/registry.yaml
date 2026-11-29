@@ -278,3 +278,76 @@ connectors:
     examples:
       - Build an iOS call that creates a schema_agent run and reads the episode
     notes: Wired as a generated client of the gateway contract.
+
+  - name: clearance_orchestrator
+    kind: workflow
+    status: planned
+    capabilities:
+      - id: handoff
+        effect: read
+        description: Hand a validated ClearanceRun to the Clearance adapter. Clearance keeps the workflow.
+    auth:
+      required: false
+      schemes: []
+      notes: No Clearance HTTP or CLI entrypoint exists. The transport slot is TBD.
+    side_effects: []
+    schemas:
+      produces:
+        - clearance.run.result
+      consumes:
+        - clearance.run.request
+    safety_tier: external_read
+    real_money: false
+    examples:
+      - Record a creative-desk handoff without running the desks
+    notes: >
+      task_type clearance routes to ClearanceAdapter. The fake adapter is for tests.
+      Unknown catalog ids are rejected. Gated desks wait on the approval queue.
+
+  - name: nodeos_field
+    kind: advisory
+    status: planned
+    capabilities:
+      - id: advise
+        effect: read
+        description: Ask a per-request NodeOS cohort for route signals. Advisory only.
+    auth:
+      required: false
+      schemes: []
+      notes: MIDPLANE_NODEOS is off by default. There is no NodeOS HTTP endpoint in the neighbouring repos.
+    side_effects: []
+    schemas:
+      produces:
+        - nodeos.advisory
+      consumes: []
+    safety_tier: internal
+    real_money: false
+    examples:
+      - Score candidate models with expected free energy before routing
+    notes: >
+      Cohorts are ephemeral. Messages are budgeted. Traces store signals and a decision id.
+      NodeOS cannot trigger an action.
+
+  - name: rail_ops
+    kind: ops
+    status: planned
+    capabilities:
+      - id: emit
+        effect: side_effect
+        description: POST a CloudEvent when MIDPLANE_RAIL_EVENTS_URL is set. Off by default.
+    auth:
+      required: true
+      schemes: [bearer]
+      notes: Bearer token and HMAC signing secret come from the environment. They are not logged.
+    side_effects: [emit]
+    schemas:
+      produces: []
+      consumes:
+        - ops.event
+    safety_tier: internal
+    real_money: false
+    examples:
+      - Leave a run-failed event in the local outbox for Rail to poll
+    notes: >
+      Rail's ingest route is not built. The documented URL is
+      https://rail-ops-hub.fly.dev/api/events/mid-plane. Delivery is skipped when the URL is unset.

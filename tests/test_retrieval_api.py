@@ -21,6 +21,8 @@ def gateway_app(tmp_path):
     app.state.gateway.close()
     app.state.episodes.close()
     app.state.retrieval.close()
+    app.state.ops.close()
+    app.state.approvals.close()
 
 
 @pytest.fixture

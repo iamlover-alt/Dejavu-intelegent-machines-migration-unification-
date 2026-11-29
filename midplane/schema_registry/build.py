@@ -45,6 +45,7 @@ _SSE_PAYLOADS = {
     "node.started": "NodeStartedData",
     "node.completed": "NodeCompletedData",
     "run.completed": "RunCompletedData",
+    "run.not_executed": "RunNotExecutedData",
     "run.failed": "RunFailedData",
 }
 _PYTHON_SQL = {
@@ -699,7 +700,58 @@ def build_schema_registry(root: Path | None = None) -> SchemaCatalog:
     entries.extend(_trading_entries(base))
     entries.extend(_export_entries(base))
     entries.append(_result_entry(base))
+    entries.extend(_integration_entries(base))
     return SchemaCatalog(tuple(entries))
+
+
+def _integration_entries(root: Path) -> list[SchemaEntry]:
+    """Contracts for neighbouring adapters. The neighbours keep their own logic."""
+
+    source = "midplane/integrations/clearance.py"
+    flags = ("clearance-agent-network",)
+
+    def entry(schema_id: str, domain: str, names: tuple[str, ...], description: str, file_name: str = source) -> SchemaEntry:
+        return SchemaEntry(
+            id=schema_id,
+            domain=domain,
+            version="v0",
+            fields=tuple(
+                SchemaField(name=name, type="string", nullable=False, required=True, source_file=file_name)
+                for name in names
+            ),
+            source_file=file_name,
+            reconcile=flags,
+            description=description,
+        )
+
+    return [
+        entry(
+            "clearance.run.request",
+            "clearance",
+            ("brief", "agent_ids"),
+            "ClearanceRun as validated by the mid-plane. commit is optional and not required here.",
+        ),
+        entry(
+            "clearance.run.result",
+            "clearance",
+            ("steps", "files"),
+            "Adapter result: step array and in-memory file list. Episodes store digests, not handoff text.",
+        ),
+        entry(
+            "nodeos.advisory",
+            "nodeos",
+            ("decision_id", "expected_free_energy", "uncertainty", "precision"),
+            "Advisory signals for one request. No shared latent state.",
+            "midplane/integrations/nodeos.py",
+        ),
+        entry(
+            "ops.event",
+            "ops",
+            ("id", "type", "source", "severity", "subject"),
+            "CloudEvent the mid-plane can emit to the Rail outbox.",
+            "midplane/integrations/rail.py",
+        ),
+    ]
 
 
 @lru_cache(maxsize=1)

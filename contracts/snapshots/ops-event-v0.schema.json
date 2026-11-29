@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.midplane.local/ops-event/v0",
+  "title": "OpsEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "specversion",
+    "id",
+    "type",
+    "source",
+    "time",
+    "severity",
+    "subject",
+    "data",
+    "dataschema",
+    "contractversion"
+  ],
+  "properties": {
+    "specversion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "midplane.health.changed",
+        "midplane.readiness.changed",
+        "midplane.run.started",
+        "midplane.run.completed",
+        "midplane.run.not_executed",
+        "midplane.run.failed",
+        "midplane.contract.drift_detected",
+        "midplane.contract.drift_resolved",
+        "midplane.approval.requested",
+        "midplane.approval.decided"
+      ],
+      "x-enum-open": true
+    },
+    "source": {
+      "type": "string"
+    },
+    "time": {
+      "type": "string"
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warn",
+        "critical"
+      ]
+    },
+    "subject": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object"
+    },
+    "dataschema": {
+      "type": "string",
+      "const": "https://schemas.midplane.local/ops-event/v0"
+    },
+    "contractversion": {
+      "type": "string",
+      "const": "0.1.0"
+    },
+    "episodeid": {
+      "type": "string"
+    },
+    "traceid": {
+      "type": "string"
+    }
+  }
+}

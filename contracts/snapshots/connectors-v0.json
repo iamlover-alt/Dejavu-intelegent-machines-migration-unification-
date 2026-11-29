@@ -1,0 +1,80 @@
+[
+  {
+    "name": "clearance_orchestrator",
+    "kind": "workflow",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "episode_store",
+    "kind": "database",
+    "status": "wired",
+    "real_money": false
+  },
+  {
+    "name": "gateway",
+    "kind": "http",
+    "status": "wired",
+    "real_money": false
+  },
+  {
+    "name": "github",
+    "kind": "source_control",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "gmail",
+    "kind": "email",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "google_calendar",
+    "kind": "calendar",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "google_drive",
+    "kind": "storage",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "ios_swift_client",
+    "kind": "client",
+    "status": "wired",
+    "real_money": false
+  },
+  {
+    "name": "llm_router",
+    "kind": "model",
+    "status": "wired",
+    "real_money": false
+  },
+  {
+    "name": "nodeos_field",
+    "kind": "advisory",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "rail_ops",
+    "kind": "ops",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "trading_control",
+    "kind": "trading",
+    "status": "planned",
+    "real_money": false
+  },
+  {
+    "name": "x",
+    "kind": "social",
+    "status": "planned",
+    "real_money": false
+  }
+]

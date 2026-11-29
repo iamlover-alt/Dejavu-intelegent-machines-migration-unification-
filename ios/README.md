@@ -19,7 +19,7 @@ The app targets iOS 17. The generated gateway package requires Swift 6.
 
 Errors are `GatewayErrorEnvelope`: `error.code`, `error.message`, `error.request_id`, and `error.details` on `validation_error`. The client sends `X-Request-ID` and shows the echoed id. Authenticated responses expose `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset`. A 429 keeps `Retry-After` and does not send another create until that wait has passed. This matches gateway `0169be4`.
 
-`task_type` on a run and on `run.started` is an open string in that contract, so the generated type is `String`. An unknown value such as `schema_agent` decodes and the UI shows one generic label for every value. The create form still sends `code_review`, because that request field is `const`. `GET /v1/agents` is the only roster. Each entry is `name`, `title`, and `status`. The spec has no `id` or `kind`, and the app does not add them. `POST /v1/retrieve` is not a client call.
+`task_type` on a run and on `run.started` is an open string in that contract, so the generated type is `String`. An unknown value such as `schema_agent` decodes and the UI shows one generic label for every value. The create form still sends `code_review`, because that request field is `const`. `GET /v1/agents` is the only roster. Each entry is `id`, `name`, `title`, `kind`, and `status`. `kind` is an open string. `POST /v1/retrieve` is not a client call.
 
 `clients/swift` generates its symbols as `public` so this package can import them. The OpenAPI file is unchanged.
 

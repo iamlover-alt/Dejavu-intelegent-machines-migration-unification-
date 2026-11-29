@@ -1,0 +1,3404 @@
+openapi: 3.1.0
+info:
+  title: Mid-plane Gateway API
+  summary: v0 HTTP contract for iOS and other clients.
+  description: 'Mid-plane Gateway API v0. Paths live under /v1. This document''s version
+    is 0.1.0.
+
+
+    Authentication v0: `Authorization: Bearer <api key>` on every path except `GET
+    /healthz`, `GET /v1/health`, `GET /v1/ready`, and `GET /v1/health/graph`.
+
+    Keys are scoped to a client id such as `ios-dev`. A key reads only the runs and
+    episodes created with that key.
+
+
+    Errors use one shape: `{"error": {"code": string, "message": string, "request_id":
+    string}}`.
+
+    Every response carries `X-Request-ID`. Clients may send that header; otherwise
+    the server generates one.
+
+
+    Pagination: list bodies are `{"data": [...], "next_cursor": string | null, "limit":
+    integer}`.
+
+    `limit` defaults to 50 and must be from 1 to 100. `cursor` is opaque. Send `next_cursor`
+    back as `cursor` for the next page. An unknown cursor returns `invalid_cursor`.
+
+
+    Rate limiting v0 is per API key inside a single process. Authenticated responses
+    include `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` (seconds
+    until the window moves). Over the limit, the status is 429, the code is `rate_limited`,
+    and the response also includes `Retry-After`.
+
+
+    Auth v1 is not built. The planned path is Sign in with Apple, then a short-lived
+    JWT from this gateway. Bearer API keys stay available for service clients.
+
+
+    `POST /v1/runs` accepts `task_type` `code_review`, `schema_agent`, or `clearance`,
+    or an `agent` name (`schema-agent` or `schema_agent`). `task_type` is an open
+    enum: adding a value is not a breaking change. A code review requires `input.diff`.
+    A schema agent run requires `input.goal` (or a non-default `input.instructions`).
+    A clearance run requires `input.brief` and 1 to 8 known `input.agent_ids`.
+
+
+    `GET /v1/health` is liveness. `GET /v1/ready` is readiness. `GET /v1/health/graph`
+    summarizes registered nodes and the trace fields on episodes.
+
+
+    `GET /v1/approvals` is the gated-step queue. It is off unless `MIDPLANE_APPROVALS`
+    is set. `POST /v1/approvals/{approval_id}/decision` also requires an owner credential
+    and fails closed when no verifier is configured. The queue records the decision.
+    It does not execute the step.
+
+
+    `GET /v1/events` reads the local ops outbox. It does not call Rail. `POST /v1/retrieve`
+    searches episode memory, schema and connector documents, or decision traces.
+
+    Episode and trace hits are limited to the API key''s client. A chain spec hops
+    across those stores inside this process.
+
+    The endpoint does not call a model.
+
+
+    This contract has no trading endpoints.'
+  version: 0.1.0
+servers:
+- url: http://localhost:8000
+  description: Local
+paths:
+  /healthz:
+    get:
+      tags:
+      - health
+      summary: Healthz
+      operationId: healthz_healthz_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: &id001
+          type: string
+      x-audience: client
+    x-audience: client
+  /v1/health:
+    get:
+      tags:
+      - health
+      summary: Health
+      operationId: health_v1_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      x-audience: client
+    x-audience: client
+  /v1/ready:
+    get:
+      tags:
+      - health
+      summary: Ready
+      operationId: ready_v1_ready_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      x-audience: internal
+    x-audience: internal
+  /v1/health/graph:
+    get:
+      tags:
+      - health
+      summary: Health Graph
+      operationId: health_graph_v1_health_graph_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GraphHealthResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      x-audience: internal
+    x-audience: internal
+  /v1/approvals:
+    get:
+      tags:
+      - approvals
+      summary: List Approvals
+      operationId: list_approvals_v1_approvals_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          enum:
+          - pending
+          - approved
+          - rejected
+          - expired
+          - executed
+          type: string
+          default: pending
+          title: Status
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          title: Cursor
+          type:
+          - string
+          - 'null'
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalPage'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/approvals/{approval_id}:
+    get:
+      tags:
+      - approvals
+      summary: Get Approval
+      operationId: get_approval_v1_approvals__approval_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Approval Id
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRecord'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The resource was not found for this client.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/approvals/{approval_id}/decision:
+    post:
+      tags:
+      - approvals
+      summary: Decide Approval
+      operationId: decide_approval_v1_approvals__approval_id__decision_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Approval Id
+      - name: X-Owner-Credential
+        in: header
+        required: false
+        schema:
+          title: X-Owner-Credential
+          type:
+          - string
+          - 'null'
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecisionRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalRecord'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The resource was not found for this client.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/events:
+    get:
+      tags:
+      - ops
+      summary: List Events
+      operationId: list_events_v1_events_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: after
+        in: query
+        required: false
+        schema:
+          title: After
+          type:
+          - string
+          - 'null'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsEventPage'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: internal
+    x-audience: internal
+  /v1/runs:
+    post:
+      tags:
+      - runs
+      summary: Create Run
+      operationId: create_run_v1_runs_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateRunResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      x-audience: client
+    x-audience: client
+  /v1/runs/{run_id}:
+    get:
+      tags:
+      - runs
+      summary: Get Run
+      operationId: get_run_v1_runs__run_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Run Id
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunStatusResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The resource was not found for this client.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/runs/{run_id}/events:
+    get:
+      tags:
+      - runs
+      summary: Run Events
+      operationId: run_events_v1_runs__run_id__events_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Run Id
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          title: Last-Event-Id
+          type:
+          - string
+          - 'null'
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: 'Server-Sent Events for one run. Each frame is three lines:
+            `id`, `event`, and `data`, then a blank line.
+
+
+            `id` is a decimal integer, monotonic per run, starting at 1. It is stored
+            with the run, not per connection.
+
+            Send it back as the `Last-Event-ID` request header to resume. The server
+            replays frames whose id is greater than that value.
+
+            If the header is missing, not an integer, or not an id this run has stored,
+            the server replays the whole log.
+
+
+            `event` is one of `run.started`, `node.started`, `node.completed`, `run.completed`,
+            `run.not_executed`, `run.failed`.
+
+            `data` is one JSON object. Its shape is the schema named for that event.
+
+
+            The graph reports a node when the node returns. The gateway then appends
+            `node.started` and `node.completed` for that node, in that order, with
+            the same `at` timestamp.'
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/RunEvent'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The resource was not found for this client.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: 'Server-Sent Events for one run. Each frame is three lines: `id`,
+        `event`, and `data`, then a blank line.
+
+
+        `id` is a decimal integer, monotonic per run, starting at 1. It is stored
+        with the run, not per connection.
+
+        Send it back as the `Last-Event-ID` request header to resume. The server replays
+        frames whose id is greater than that value.
+
+        If the header is missing, not an integer, or not an id this run has stored,
+        the server replays the whole log.
+
+
+        `event` is one of `run.started`, `node.started`, `node.completed`, `run.completed`,
+        `run.not_executed`, `run.failed`.
+
+        `data` is one JSON object. Its shape is the schema named for that event.
+
+
+        The graph reports a node when the node returns. The gateway then appends `node.started`
+        and `node.completed` for that node, in that order, with the same `at` timestamp.'
+      x-audience: client
+    x-audience: client
+  /v1/episodes:
+    get:
+      tags:
+      - episodes
+      summary: List Episodes
+      operationId: list_episodes_v1_episodes_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: source
+        in: query
+        required: false
+        schema:
+          title: Source
+          enum:
+          - dev_guild
+          - trading
+          - app
+          type:
+          - string
+          - 'null'
+      - name: min_score
+        in: query
+        required: false
+        schema:
+          title: Min Score
+          maximum: 1
+          minimum: 0
+          type:
+          - number
+          - 'null'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          title: Cursor
+          type:
+          - string
+          - 'null'
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EpisodePage'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/episodes/{episode_id}:
+    get:
+      tags:
+      - episodes
+      summary: Get Episode
+      operationId: get_episode_v1_episodes__episode_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: episode_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Episode Id
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EpisodeResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: The resource was not found for this client.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/agents:
+    get:
+      tags:
+      - agents
+      summary: List Agents
+      operationId: list_agents_v1_agents_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          title: Cursor
+          type:
+          - string
+          - 'null'
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPage'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-audience: client
+    x-audience: client
+  /v1/retrieve:
+    post:
+      tags:
+      - retrieval
+      summary: Retrieve
+      description: 'Search episode memory, schema and connectors, or decision traces.
+
+
+        Episodes and traces are limited to this API key''s client. Schema documents
+        are shared.
+
+        The chain spec does not call a model. There is no trading side effect.'
+      operationId: retrieve_v1_retrieve_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetrieveRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetrieveResponse'
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+        '422':
+          description: The request body or parameters failed validation.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: The server failed while handling the request.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: The bearer API key is missing, unknown, or revoked.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: The API key exceeded its request window.
+          headers:
+            X-Request-ID:
+              description: Echo of the request id, or a server-generated id.
+              required: true
+              schema:
+                type: string
+            RateLimit-Limit:
+              description: Maximum authenticated requests in the current window.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in the current window after this response.
+              required: true
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the oldest request in the window expires.
+              required: true
+              schema:
+                type: integer
+            Retry-After:
+              description: Seconds to wait before retrying. Equal to RateLimit-Reset.
+              required: true
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: X-Request-ID
+        in: header
+        required: false
+        description: Optional caller-supplied id. The response echoes it. The server
+          generates one when the header is omitted.
+        schema: *id001
+      x-audience: internal
+    x-audience: internal
+components:
+  schemas:
+    Agent:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        title:
+          type: string
+          title: Title
+        kind:
+          type: string
+          title: Kind
+        status:
+          type: string
+          title: Status
+      type: object
+      required:
+      - id
+      - name
+      - title
+      - kind
+      - status
+      title: Agent
+      description: Stable roster row. `kind` is an open string so later rows can name
+        clearance or nodeos.
+    AgentPage:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/Agent'
+          type: array
+          title: Data
+        next_cursor:
+          title: Next Cursor
+          type:
+          - string
+          - 'null'
+        limit:
+          type: integer
+          title: Limit
+      type: object
+      required:
+      - data
+      - limit
+      title: AgentPage
+      description: next_cursor is JSON null when there is no next page. The key is
+        sent. It may also be omitted.
+    ApprovalDecisionRequest:
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+          title: Decision
+        reason:
+          title: Reason
+          type:
+          - string
+          - 'null'
+        digest:
+          title: Digest
+          description: Optional confirmation of the payload digest the owner is deciding.
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - decision
+      title: ApprovalDecisionRequest
+    ApprovalPage:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/ApprovalRecord'
+          type: array
+          title: Data
+        next_cursor:
+          title: Next Cursor
+          type:
+          - string
+          - 'null'
+        limit:
+          type: integer
+          title: Limit
+      type: object
+      required:
+      - data
+      - limit
+      title: ApprovalPage
+    ApprovalRecord:
+      properties:
+        id:
+          type: string
+          title: Id
+        kind:
+          type: string
+          enum:
+          - publish
+          - deploy
+          - post
+          - spend
+          - other
+          title: Kind
+        requester:
+          type: string
+          title: Requester
+        run_id:
+          title: Run Id
+          type:
+          - string
+          - 'null'
+        episode_id:
+          title: Episode Id
+          type:
+          - string
+          - 'null'
+        trace_id:
+          title: Trace Id
+          type:
+          - string
+          - 'null'
+        summary:
+          type: string
+          title: Summary
+        payload_digest:
+          type: string
+          title: Payload Digest
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - expired
+          - executed
+          title: Status
+        created_at:
+          type: string
+          title: Created At
+        expires_at:
+          type: string
+          title: Expires At
+        decided_at:
+          title: Decided At
+          type:
+          - string
+          - 'null'
+      type: object
+      required:
+      - id
+      - kind
+      - requester
+      - summary
+      - payload_digest
+      - status
+      - created_at
+      - expires_at
+      title: ApprovalRecord
+    ChainStepRequest:
+      properties:
+        store:
+          type: string
+          enum:
+          - episodes
+          - schema
+          - traces
+          title: Store
+        query:
+          title: Query
+          type:
+          - string
+          - 'null'
+        filters:
+          title: Filters
+          additionalProperties: true
+          type:
+          - object
+          - 'null'
+        top_k:
+          title: Top K
+          maximum: 50.0
+          minimum: 1.0
+          type:
+          - integer
+          - 'null'
+        use_previous:
+          type: boolean
+          title: Use Previous
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - store
+      title: ChainStepRequest
+      description: One hop. ``query`` defaults to the request query. ``use_previous``
+        appends the prior hit's name.
+    CreateRunRequest:
+      properties:
+        task_type:
+          title: Task Type
+          description: Open enum. Known values are code_review, schema_agent, and
+            clearance. Adding a value is not a breaking change. Clients must tolerate
+            unknown values.
+          type:
+          - string
+          - 'null'
+          x-enum-open: true
+          x-task-type-values:
+          - code_review
+          - schema_agent
+          - clearance
+        agent:
+          title: Agent
+          description: Agent name. schema-agent selects the schema agent. Optional
+            when task_type is set.
+          maxLength: 100
+          type:
+          - string
+          - 'null'
+        input:
+          $ref: '#/components/schemas/RunInput'
+        client_ref:
+          title: Client Ref
+          maxLength: 200
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - input
+      title: CreateRunRequest
+    CreateRunResponse:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - not_executed
+          title: Status
+      type: object
+      required:
+      - run_id
+      - status
+      title: CreateRunResponse
+    EpisodePage:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/EpisodeSummary'
+          type: array
+          title: Data
+        next_cursor:
+          title: Next Cursor
+          type:
+          - string
+          - 'null'
+        limit:
+          type: integer
+          title: Limit
+      type: object
+      required:
+      - data
+      - limit
+      title: EpisodePage
+      description: next_cursor is JSON null when there is no next page. The key is
+        sent. It may also be omitted.
+    EpisodeResponse:
+      properties:
+        episode_id:
+          type: string
+          title: Episode Id
+        source:
+          type: string
+          title: Source
+        inputs:
+          additionalProperties: true
+          type: object
+          title: Inputs
+        plan:
+          additionalProperties: true
+          type: object
+          title: Plan
+        tool_calls:
+          items: {}
+          type: array
+          title: Tool Calls
+        model_choices:
+          items: {}
+          type: array
+          title: Model Choices
+        outputs:
+          additionalProperties: true
+          type: object
+          title: Outputs
+        cost:
+          additionalProperties: true
+          type: object
+          title: Cost
+        latency_ms:
+          type: integer
+          title: Latency Ms
+        outcome:
+          type: string
+          title: Outcome
+        quality_score:
+          type: number
+          title: Quality Score
+        score_version:
+          type: string
+          title: Score Version
+        created_at:
+          type: string
+          title: Created At
+        trace:
+          items: {}
+          type: array
+          title: Trace
+      type: object
+      required:
+      - episode_id
+      - source
+      - inputs
+      - plan
+      - tool_calls
+      - model_choices
+      - outputs
+      - cost
+      - latency_ms
+      - outcome
+      - quality_score
+      - score_version
+      - created_at
+      - trace
+      title: EpisodeResponse
+    EpisodeSummary:
+      properties:
+        episode_id:
+          type: string
+          title: Episode Id
+        source:
+          type: string
+          title: Source
+        outcome:
+          type: string
+          title: Outcome
+        quality_score:
+          type: number
+          title: Quality Score
+        score_version:
+          type: string
+          title: Score Version
+        created_at:
+          type: string
+          title: Created At
+        latency_ms:
+          type: integer
+          title: Latency Ms
+      type: object
+      required:
+      - episode_id
+      - source
+      - outcome
+      - quality_score
+      - score_version
+      - created_at
+      - latency_ms
+      title: EpisodeSummary
+    GraphHealthResponse:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+        retrieval_enabled:
+          type: boolean
+          title: Retrieval Enabled
+        approvals_enabled:
+          type: boolean
+          title: Approvals Enabled
+        nodeos_enabled:
+          type: boolean
+          title: Nodeos Enabled
+        rail_emitter_enabled:
+          type: boolean
+          title: Rail Emitter Enabled
+        nodes:
+          items:
+            type: string
+          type: array
+          title: Nodes
+        routes:
+          items:
+            $ref: '#/components/schemas/GraphRoute'
+          type: array
+          title: Routes
+        trace_fields:
+          items:
+            type: string
+          type: array
+          title: Trace Fields
+      type: object
+      required:
+      - status
+      - retrieval_enabled
+      - approvals_enabled
+      - nodeos_enabled
+      - rail_emitter_enabled
+      - nodes
+      - routes
+      - trace_fields
+      title: GraphHealthResponse
+    GraphRoute:
+      properties:
+        name:
+          type: string
+          title: Name
+        nodes:
+          items:
+            type: string
+          type: array
+          title: Nodes
+      type: object
+      required:
+      - name
+      - nodes
+      title: GraphRoute
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+      type: object
+      required:
+      - status
+      title: HealthResponse
+    HopModel:
+      properties:
+        hop:
+          type: integer
+          title: Hop
+        store:
+          type: string
+          title: Store
+        query:
+          type: string
+          title: Query
+        filters:
+          additionalProperties: true
+          type: object
+          title: Filters
+        doc_ids:
+          items:
+            type: string
+          type: array
+          title: Doc Ids
+        dropped_duplicates:
+          items:
+            type: string
+          type: array
+          title: Dropped Duplicates
+        model_rewritten:
+          type: boolean
+          title: Model Rewritten
+      type: object
+      required:
+      - hop
+      - store
+      - query
+      - filters
+      - doc_ids
+      - dropped_duplicates
+      - model_rewritten
+      title: HopModel
+    OpsEventPage:
+      properties:
+        data:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Data
+        next_cursor:
+          title: Next Cursor
+          type:
+          - string
+          - 'null'
+        limit:
+          type: integer
+          title: Limit
+      type: object
+      required:
+      - data
+      - limit
+      title: OpsEventPage
+    ReadyCheck:
+      properties:
+        name:
+          type: string
+          title: Name
+        status:
+          type: string
+          enum:
+          - pass
+          - fail
+          - skipped
+          title: Status
+        detail:
+          type: string
+          title: Detail
+          default: ''
+      type: object
+      required:
+      - name
+      - status
+      title: ReadyCheck
+    ReadyResponse:
+      properties:
+        status:
+          type: string
+          const: ready
+          title: Status
+        checks:
+          items:
+            $ref: '#/components/schemas/ReadyCheck'
+          type: array
+          title: Checks
+      type: object
+      required:
+      - status
+      - checks
+      title: ReadyResponse
+    RetrievalHitModel:
+      properties:
+        doc_id:
+          type: string
+          title: Doc Id
+        store:
+          type: string
+          title: Store
+        text:
+          type: string
+          title: Text
+        score:
+          type: number
+          title: Score
+        fusion_score:
+          title: Fusion Score
+          type:
+          - number
+          - 'null'
+        metadata:
+          additionalProperties: true
+          type: object
+          title: Metadata
+        breakdown:
+          $ref: '#/components/schemas/ScoreBreakdownModel'
+      type: object
+      required:
+      - doc_id
+      - store
+      - text
+      - score
+      - metadata
+      - breakdown
+      title: RetrievalHitModel
+      description: fusion_score is JSON null unless this hit came from a multi-hop
+        chain.
+    RetrieveRequest:
+      properties:
+        store:
+          type: string
+          enum:
+          - episodes
+          - schema
+          - traces
+          - chain
+          title: Store
+        query:
+          type: string
+          maxLength: 4000
+          minLength: 1
+          title: Query
+        filters:
+          title: Filters
+          additionalProperties: true
+          type:
+          - object
+          - 'null'
+        top_k:
+          type: integer
+          maximum: 50.0
+          minimum: 1.0
+          title: Top K
+          default: 5
+        chain:
+          title: Chain
+          items:
+            $ref: '#/components/schemas/ChainStepRequest'
+          type:
+          - array
+          - 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - store
+      - query
+      title: RetrieveRequest
+    RetrieveResponse:
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/RetrievalHitModel'
+          type: array
+          title: Data
+        hops:
+          items:
+            $ref: '#/components/schemas/HopModel'
+          type: array
+          title: Hops
+        fused:
+          type: boolean
+          title: Fused
+        truncated:
+          type: boolean
+          title: Truncated
+      type: object
+      required:
+      - data
+      - hops
+      - fused
+      - truncated
+      title: RetrieveResponse
+    RunInput:
+      properties:
+        diff:
+          title: Diff
+          description: Unified diff to review. Required when the task is code_review.
+          type:
+          - string
+          - 'null'
+        repo:
+          type: string
+          title: Repo
+          default: local
+        instructions:
+          type: string
+          title: Instructions
+          default: Review this diff.
+        goal:
+          title: Goal
+          description: Schema, connector, or integration question. Required when the
+            task is schema_agent.
+          type:
+          - string
+          - 'null'
+        allow_side_effects:
+          type: boolean
+          title: Allow Side Effects
+          default: false
+        allow_writes:
+          type: boolean
+          title: Allow Writes
+          default: false
+        brief:
+          title: Brief
+          description: Clearance brief. Required when task_type is clearance.
+          type:
+          - string
+          - 'null'
+        agent_ids:
+          title: Agent Ids
+          description: Clearance catalog ids, 1 to 8. Required when task_type is clearance.
+          items:
+            type: string
+          type:
+          - array
+          - 'null'
+        commit:
+          title: Commit
+          description: Optional Clearance commit message.
+          type:
+          - string
+          - 'null'
+      additionalProperties: false
+      type: object
+      title: RunInput
+    RunStatusResponse:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - not_executed
+          title: Status
+        task_type:
+          type: string
+          title: Task Type
+        result:
+          title: Result
+          additionalProperties: true
+          type:
+          - object
+          - 'null'
+        episode_id:
+          title: Episode Id
+          type:
+          - string
+          - 'null'
+        client_ref:
+          title: Client Ref
+          type:
+          - string
+          - 'null'
+        error:
+          title: Error
+          type:
+          - string
+          - 'null'
+      type: object
+      required:
+      - run_id
+      - status
+      - task_type
+      title: RunStatusResponse
+      description: 'Nullable fields are sent as JSON null and may also be omitted.
+
+
+        result, episode_id, client_ref, and error use type [value, "null"] and are
+        not required.'
+    ScoreBreakdownModel:
+      properties:
+        knn:
+          type: number
+          title: Knn
+        lexical:
+          type: number
+          title: Lexical
+        field_match:
+          type: number
+          title: Field Match
+        prior:
+          type: number
+          title: Prior
+        rerank:
+          type: number
+          title: Rerank
+        final:
+          type: number
+          title: Final
+        warning:
+          title: Warning
+          type:
+          - string
+          - 'null'
+        weights:
+          additionalProperties: true
+          type: object
+          title: Weights
+        terms:
+          additionalProperties: true
+          type: object
+          title: Terms
+        reranker:
+          type: string
+          title: Reranker
+      type: object
+      required:
+      - knn
+      - lexical
+      - field_match
+      - prior
+      - rerank
+      - final
+      - weights
+      - terms
+      - reranker
+      title: ScoreBreakdownModel
+      description: warning is JSON null when the hit is not a failure or a planned
+        connector.
+    Error:
+      type: object
+      title: Error
+      description: Every 4xx and 5xx body. details is omitted except on validation_error.
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required:
+          - code
+          - message
+          - request_id
+          properties:
+            code:
+              type: string
+              title: Code
+            message:
+              type: string
+              title: Message
+            request_id:
+              type: string
+              title: Request Id
+            details:
+              type: array
+              title: Details
+              description: Field issues. Omitted when the failure is not a validation
+                error.
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - field
+                - issue
+                properties:
+                  field:
+                    type: string
+                    title: Field
+                  issue:
+                    type: string
+                    title: Issue
+      x-audience: client
+    RunStartedData:
+      type: object
+      title: RunStartedData
+      description: Payload for event run.started.
+      additionalProperties: false
+      required:
+      - run_id
+      - task_type
+      - at
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        task_type:
+          type: string
+          title: Task Type
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+    NodeStartedData:
+      type: object
+      title: NodeStartedData
+      description: Payload for event node.started.
+      additionalProperties: false
+      required:
+      - node
+      - at
+      properties:
+        node:
+          type: string
+          title: Node
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+    NodeCompletedData:
+      type: object
+      title: NodeCompletedData
+      description: Payload for event node.completed.
+      additionalProperties: false
+      required:
+      - node
+      - status
+      - at
+      properties:
+        node:
+          type: string
+          title: Node
+        status:
+          type: string
+          enum:
+          - completed
+          title: Status
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+    RunCompletedData:
+      type: object
+      title: RunCompletedData
+      description: Payload for event run.completed. episode_id is null only if the
+        writer did not persist a row.
+      additionalProperties: false
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          type: string
+          enum:
+          - succeeded
+          title: Status
+        episode_id:
+          type:
+          - string
+          - 'null'
+          title: Episode Id
+          description: Present as a string when the episode row exists. JSON null
+            when it does not. The key is sent either way.
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+      required:
+      - run_id
+      - status
+      - at
+    RunNotExecutedData:
+      type: object
+      title: RunNotExecutedData
+      description: Payload for event run.not_executed. The transport did not execute
+        the run.
+      additionalProperties: false
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          type: string
+          enum:
+          - not_executed
+          title: Status
+        episode_id:
+          type:
+          - string
+          - 'null'
+          title: Episode Id
+          description: Present as a string when the episode row exists. JSON null
+            when it does not. The key is sent either way.
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+      required:
+      - run_id
+      - status
+      - at
+    RunFailedData:
+      type: object
+      title: RunFailedData
+      description: Payload for event run.failed.
+      additionalProperties: false
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          type: string
+          enum:
+          - failed
+          title: Status
+        episode_id:
+          type:
+          - string
+          - 'null'
+          title: Episode Id
+          description: String when an episode row was still written. JSON null when
+            the run failed before the writer. The key is sent either way.
+        error:
+          type:
+          - string
+          - 'null'
+          title: Error
+          description: Failure message. JSON null when there is no message. The key
+            is sent either way.
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+      required:
+      - run_id
+      - status
+      - at
+    RunEvent:
+      type: object
+      title: RunEvent
+      description: One stored frame. The HTTP body is text/event-stream, not a JSON
+        array of these objects.
+      additionalProperties: false
+      required:
+      - id
+      - event
+      - data
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          title: Id
+        event:
+          type: string
+          enum:
+          - run.started
+          - node.started
+          - node.completed
+          - run.completed
+          - run.not_executed
+          - run.failed
+          title: Event
+        data:
+          title: Data
+          description: 'JSON object for the event name: RunStartedData, NodeStartedData,
+            NodeCompletedData, RunCompletedData, RunNotExecutedData, or RunFailedData.'
+          type: object
+          additionalProperties: true
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      description: Bearer API key scoped to a client such as ios-dev.
+      scheme: bearer
