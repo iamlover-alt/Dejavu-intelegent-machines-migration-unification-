@@ -417,6 +417,8 @@ public struct EpisodeDetailState: Equatable, Sendable {
     public var source: String?
     public var outcome: String?
     public var qualityScore: String?
+    public var scoreVersion: String?
+    public var createdAt: String?
     public var latencyMS: Int?
     public var outputs: String?
     public var cost: String?
@@ -433,6 +435,8 @@ public struct EpisodeDetailState: Equatable, Sendable {
         source: nil,
         outcome: nil,
         qualityScore: nil,
+        scoreVersion: nil,
+        createdAt: nil,
         latencyMS: nil,
         outputs: nil,
         cost: nil,
@@ -461,6 +465,8 @@ public enum EpisodeDetailReducer {
                 source: nil,
                 outcome: nil,
                 qualityScore: nil,
+                scoreVersion: nil,
+                createdAt: nil,
                 latencyMS: nil,
                 outputs: nil,
                 cost: nil,
@@ -478,6 +484,8 @@ public enum EpisodeDetailReducer {
                 source: episode.source,
                 outcome: episode.outcome,
                 qualityScore: Self.score(episode.qualityScore),
+                scoreVersion: episode.scoreVersion,
+                createdAt: episode.createdAt,
                 latencyMS: episode.latencyMs,
                 outputs: JSONDisplay.pretty(episode.outputs),
                 cost: JSONDisplay.pretty(episode.cost),

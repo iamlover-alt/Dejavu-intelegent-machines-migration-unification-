@@ -75,6 +75,8 @@ final class MockMidplaneClientTests: XCTestCase {
         XCTAssertEqual(episode.source, "app")
         XCTAssertEqual(episode.outcome, "success")
         XCTAssertEqual(episode.qualityScore, 0.5)
+        XCTAssertEqual(episode.scoreVersion, "heuristic-v0")
+        XCTAssertEqual(episode.createdAt, "2026-11-25T00:00:00.000000Z")
         XCTAssertEqual(episode.latencyMs, 1280)
         XCTAssertEqual(episode.toolCalls.count, 0)
         let outputs = JSONDisplay.pretty(episode.outputs)
