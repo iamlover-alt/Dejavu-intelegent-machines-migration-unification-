@@ -27,9 +27,9 @@ from midplane.routing import (
     choose_model,
     route_table_from_env,
 )
-from midplane.scoring import stub_quality_score
+from midplane.scoring import HeuristicQualityScorer, QualityScorer
 from midplane.state import MidPlaneState, initial_state
-from midplane.store import Episode, EpisodeStore, open_store
+from midplane.store import Episode, EpisodeStore, episode_timestamp, open_store
 
 _BANNED_TOOL_TOKENS = ("broker", "trading", "exchange", "alpaca", "binance", "ccxt", "oanda")
 _SEVERITIES = {"info", "warn", "block"}
@@ -147,6 +147,7 @@ class GraphDeps:
     route_table: dict
     budget: dict
     tools: tuple[str, ...] = ()
+    scorer: QualityScorer | None = None
 
 
 @dataclass
@@ -347,7 +348,10 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             "trace": full_trace,
             "error": error,
         }
-        quality_score = stub_quality_score(score_state)
+        scorer = deps.scorer if deps.scorer is not None else HeuristicQualityScorer()
+        quality_score = scorer.score(score_state)
+        created_at = state.get("created_at") or episode_timestamp()
+        score_version = scorer.version
         episode = Episode(
             run_id=str(state["run_id"]),
             source=str(state["source"]),
@@ -361,6 +365,8 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             outcome=str(outcome),
             quality_score=quality_score,
             trace=full_trace,
+            score_version=score_version,
+            created_at=str(created_at),
         )
         deps.store.upsert(episode)
         return {
@@ -370,6 +376,8 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             "output": output if isinstance(output, dict) else {},
             "cost": cost,
             "quality_score": quality_score,
+            "score_version": score_version,
+            "created_at": str(created_at),
         }
 
     graph = StateGraph(MidPlaneState)
@@ -383,6 +391,64 @@ def build_graph(deps: GraphDeps, checkpointer=None):
     graph.add_conditional_edges("code_review", write_episode, ["episode_writer"])
     graph.add_edge("episode_writer", END)
     return graph.compile(checkpointer=checkpointer if checkpointer is not None else MemorySaver())
+
+
+def _start_run(
+    diff: str,
+    *,
+    repo: str,
+    instructions: str,
+    run_id: str | None,
+    thread_id: str | None,
+    source: str,
+    role: str,
+    task: dict | None,
+    store: EpisodeStore | None,
+    provider: ModelProvider | None,
+    policy: RoutingPolicy | None,
+    route_table: dict | None,
+    budget: dict | None,
+    checkpointer,
+    scorer: QualityScorer | None,
+):
+    resolved_run_id = run_id or str(uuid.uuid4())
+    resolved_thread_id = thread_id or resolved_run_id
+    deps = GraphDeps(
+        provider=provider if provider is not None else provider_from_env(),
+        store=store if store is not None else open_store(),
+        policy=policy if policy is not None else CostLatencyRoutingPolicy(),
+        route_table=route_table if route_table is not None else route_table_from_env(),
+        budget=budget if budget is not None else budget_from_env(),
+        tools=tool_allowlist(),
+        scorer=scorer if scorer is not None else HeuristicQualityScorer(),
+    )
+    graph = build_graph(deps, checkpointer=checkpointer)
+    incoming = initial_state(
+        run_id=resolved_run_id,
+        thread_id=resolved_thread_id,
+        diff=diff,
+        repo=repo,
+        instructions=instructions,
+        source=source,  # type: ignore[arg-type]
+        role=role,
+    )
+    if task is not None:
+        incoming["task"] = task
+    config = {"configurable": {"thread_id": resolved_thread_id}}
+    return deps, graph, incoming, config, resolved_run_id, resolved_thread_id
+
+
+def _result_from_state(deps: GraphDeps, graph, final: dict, run_id: str, thread_id: str) -> RunResult:
+    episode = deps.store.get(run_id)
+    if episode is None:
+        raise RuntimeError("episode_writer did not persist a row")
+    return RunResult(
+        run_id=run_id,
+        thread_id=thread_id,
+        state=final,
+        episode=episode,
+        graph=graph,
+    )
 
 
 def run_review(
@@ -401,38 +467,82 @@ def run_review(
     route_table: dict | None = None,
     budget: dict | None = None,
     checkpointer=None,
+    scorer: QualityScorer | None = None,
 ) -> RunResult:
-    resolved_run_id = run_id or str(uuid.uuid4())
-    resolved_thread_id = thread_id or resolved_run_id
-    deps = GraphDeps(
-        provider=provider if provider is not None else provider_from_env(),
-        store=store if store is not None else open_store(),
-        policy=policy if policy is not None else CostLatencyRoutingPolicy(),
-        route_table=route_table if route_table is not None else route_table_from_env(),
-        budget=budget if budget is not None else budget_from_env(),
-        tools=tool_allowlist(),
-    )
-    graph = build_graph(deps, checkpointer=checkpointer)
-    incoming = initial_state(
-        run_id=resolved_run_id,
-        thread_id=resolved_thread_id,
-        diff=diff,
+    deps, graph, incoming, config, resolved_run_id, resolved_thread_id = _start_run(
+        diff,
         repo=repo,
         instructions=instructions,
-        source=source,  # type: ignore[arg-type]
+        run_id=run_id,
+        thread_id=thread_id,
+        source=source,
         role=role,
+        task=task,
+        store=store,
+        provider=provider,
+        policy=policy,
+        route_table=route_table,
+        budget=budget,
+        checkpointer=checkpointer,
+        scorer=scorer,
     )
-    if task is not None:
-        incoming["task"] = task
-    config = {"configurable": {"thread_id": resolved_thread_id}}
     final = graph.invoke(incoming, config=config)
+    return _result_from_state(deps, graph, final, resolved_run_id, resolved_thread_id)
+
+
+def stream_review(
+    diff: str,
+    *,
+    repo: str = "local",
+    instructions: str = "Review this diff.",
+    run_id: str | None = None,
+    thread_id: str | None = None,
+    source: str = "dev_guild",
+    role: str = "code_review",
+    task: dict | None = None,
+    store: EpisodeStore | None = None,
+    provider: ModelProvider | None = None,
+    policy: RoutingPolicy | None = None,
+    route_table: dict | None = None,
+    budget: dict | None = None,
+    checkpointer=None,
+    scorer: QualityScorer | None = None,
+):
+    """Yield one event per finished node, then a terminal event with the episode.
+
+    Node events are ``{"type": "node", "node": "<name>", "status": "completed"}``.
+    The last event is ``{"type": "done", "episode_id", "outcome", "output"}``.
+    """
+
+    deps, graph, incoming, config, resolved_run_id, _thread_id = _start_run(
+        diff,
+        repo=repo,
+        instructions=instructions,
+        run_id=run_id,
+        thread_id=thread_id,
+        source=source,
+        role=role,
+        task=task,
+        store=store,
+        provider=provider,
+        policy=policy,
+        route_table=route_table,
+        budget=budget,
+        checkpointer=checkpointer,
+        scorer=scorer,
+    )
+    for update in graph.stream(incoming, config=config, stream_mode="updates"):
+        if not isinstance(update, dict):
+            continue
+        for node_name in update:
+            yield {"type": "node", "node": str(node_name), "status": "completed"}
     episode = deps.store.get(resolved_run_id)
     if episode is None:
         raise RuntimeError("episode_writer did not persist a row")
-    return RunResult(
-        run_id=resolved_run_id,
-        thread_id=resolved_thread_id,
-        state=final,
-        episode=episode,
-        graph=graph,
-    )
+    yield {
+        "type": "done",
+        "episode_id": episode.run_id,
+        "outcome": episode.outcome,
+        "output": episode.outputs,
+        "quality_score": episode.quality_score,
+    }

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from midplane.export import export_episodes, main, split_episodes
+from midplane.export import export_train_eval, main, split_episodes
 from midplane.store import Episode, SqliteEpisodeStore
 
 
@@ -47,24 +47,36 @@ def test_seed_changes_the_split():
 
 def test_filters_and_fraction_bounds():
     episodes = [make_episode(1, quality=0.0), make_episode(2, outcome="error"), make_episode(3)]
-    train, evaluation = split_episodes(episodes, eval_fraction=0.0, min_quality=0.5, outcomes={"success"})
+    train, evaluation = split_episodes(episodes, eval_fraction=0.0, min_score=0.5, outcomes={"success"})
     assert [e.run_id for e in train] == ["run-0003"] and evaluation == []
     with pytest.raises(ValueError):
         split_episodes(episodes, eval_fraction=1.5)
 
 
 def test_export_writes_jsonl_keyed_by_run_id(tmp_path):
-    store = SqliteEpisodeStore(":memory:")
+    database = tmp_path / "episodes.sqlite"
+    store = SqliteEpisodeStore(str(database))
     for i in range(50):
         store.upsert(make_episode(i))
-    train_count, eval_count = export_episodes(store, tmp_path / "out", eval_fraction=0.3)
+    store.close()
+    train_count, eval_count = export_train_eval(
+        out_dir=tmp_path / "out",
+        eval_fraction=0.3,
+        database_url=f"sqlite:///{database}",
+    )
     assert train_count + eval_count == 50
     rows = {
         name: [json.loads(line) for line in (tmp_path / "out" / f"{name}.jsonl").read_text().splitlines()]
         for name in ("train", "eval")
     }
     assert len(rows["train"]) == train_count and len(rows["eval"]) == eval_count
-    assert {r["run_id"] for r in rows["train"]}.isdisjoint({r["run_id"] for r in rows["eval"]})
+    train_ids = {row["episode_id"] for row in rows["train"]}
+    eval_ids = {row["episode_id"] for row in rows["eval"]}
+    assert train_ids.isdisjoint(eval_ids)
+    assert train_ids | eval_ids == {f"run-{i:04d}" for i in range(50)}
+    sample = (rows["train"] or rows["eval"])[0]
+    assert sample["messages"][0]["role"] == "user"
+    assert sample["messages"][1]["role"] == "assistant"
 
 
 def test_cli_prints_counts_and_rejects_bad_fraction(tmp_path, capsys):
