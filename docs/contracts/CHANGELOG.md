@@ -49,3 +49,5 @@ python scripts/contract_diff.py --update
 ## 0.1.0 baseline
 
 This baseline is the contract shipped with the continuous-development branch. It adds client health, the open `clearance` task type, roster `id` and `kind`, and the approval queue. It adds internal readiness, the graph summary, retrieval (already present), and the ops outbox. No field that 0.1.0 clients already required was removed.
+
+Adding `not_executed` to the run status enum, the episode outcome enum, and the ops event type `midplane.run.not_executed` is additive. Existing `succeeded` and `run.completed` values stay. A Clearance run that never executes uses `not_executed` and `midplane.run.not_executed`, not `succeeded`.

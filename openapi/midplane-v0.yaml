@@ -1438,7 +1438,7 @@ paths:
 
 
             `event` is one of `run.started`, `node.started`, `node.completed`, `run.completed`,
-            `run.failed`.
+            `run.not_executed`, `run.failed`.
 
             `data` is one JSON object. Its shape is the schema named for that event.
 
@@ -1626,7 +1626,7 @@ paths:
 
 
         `event` is one of `run.started`, `node.started`, `node.completed`, `run.completed`,
-        `run.failed`.
+        `run.not_executed`, `run.failed`.
 
         `data` is one JSON object. Its shape is the schema named for that event.
 
@@ -2619,6 +2619,7 @@ components:
           - running
           - succeeded
           - failed
+          - not_executed
           title: Status
       type: object
       required:
@@ -3080,6 +3081,7 @@ components:
           - running
           - succeeded
           - failed
+          - not_executed
           title: Status
         task_type:
           type: string
@@ -3298,6 +3300,36 @@ components:
       - run_id
       - status
       - at
+    RunNotExecutedData:
+      type: object
+      title: RunNotExecutedData
+      description: Payload for event run.not_executed. The transport did not execute
+        the run.
+      additionalProperties: false
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          type: string
+          enum:
+          - not_executed
+          title: Status
+        episode_id:
+          type:
+          - string
+          - 'null'
+          title: Episode Id
+          description: Present as a string when the episode row exists. JSON null
+            when it does not. The key is sent either way.
+        at:
+          type: string
+          title: At
+          description: UTC timestamp.
+      required:
+      - run_id
+      - status
+      - at
     RunFailedData:
       type: object
       title: RunFailedData
@@ -3356,12 +3388,13 @@ components:
           - node.started
           - node.completed
           - run.completed
+          - run.not_executed
           - run.failed
           title: Event
         data:
           title: Data
           description: 'JSON object for the event name: RunStartedData, NodeStartedData,
-            NodeCompletedData, RunCompletedData, or RunFailedData.'
+            NodeCompletedData, RunCompletedData, RunNotExecutedData, or RunFailedData.'
           type: object
           additionalProperties: true
   securitySchemes:

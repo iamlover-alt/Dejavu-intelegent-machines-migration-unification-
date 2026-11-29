@@ -54,8 +54,8 @@ python -m midplane.gateway.keys revoke --key-id key_...
 | `GET /v1/approvals/{approval_id}` | bearer | One gated step. |
 | `POST /v1/approvals/{approval_id}/decision` | bearer plus owner credential | Body `{decision, reason?, digest?}`. Fails closed without an owner verifier. Does not execute the step. |
 | `GET /v1/events` | bearer | Ops outbox after a cursor. Internal audience. Does not call Rail. |
-| `GET /v1/runs/{run_id}` | bearer | `queued`, `running`, `succeeded`, or `failed`, plus `result`, `episode_id`, and `error`. |
-| `GET /v1/runs/{run_id}/events` | bearer | `text/event-stream`. Frames are `run.started`, `node.started`, `node.completed`, `run.completed`, and `run.failed`. |
+| `GET /v1/runs/{run_id}` | bearer | `queued`, `running`, `succeeded`, `failed`, or `not_executed`, plus `result`, `episode_id`, and `error`. `not_executed` is a Clearance run whose transport did not execute. |
+| `GET /v1/runs/{run_id}/events` | bearer | `text/event-stream`. Frames are `run.started`, `node.started`, `node.completed`, `run.completed`, `run.not_executed`, and `run.failed`. |
 | `GET /v1/episodes/{episode_id}` | bearer | The persisted episode, including `trace` and `quality_score`. |
 | `GET /v1/agents` | bearer | Roster rows with stable `id`, `name`, `title`, `kind`, and `status`. `kind` is an open string. Includes `schema-agent`. |
 | `POST /v1/retrieve` | bearer | Body `{store, query, filters?, top_k?, chain?}`. `store` is `episodes`, `schema`, `traces`, or `chain`. Episode and trace hits are limited to the API key's client. The call does not invoke a model. See [retrieval](../architecture/retrieval.md). |
@@ -85,6 +85,7 @@ data: {"at":"...","run_id":"...","task_type":"code_review"}
 | `node.started` | `NodeStartedData` | `node`, `at` |
 | `node.completed` | `NodeCompletedData` | `node`, `status` (`completed`), `at` |
 | `run.completed` | `RunCompletedData` | `run_id`, `status` (`succeeded`), `episode_id`, `at` |
+| `run.not_executed` | `RunNotExecutedData` | `run_id`, `status` (`not_executed`), `episode_id`, `at`. Used when a Clearance transport did not execute. This is not `run.completed`. |
 | `run.failed` | `RunFailedData` | `run_id`, `status` (`failed`), `episode_id`, `error`, `at` |
 
 The graph reports a node when that node returns. The gateway then appends `node.started` and `node.completed` for it, in that order, with the same `at` timestamp.

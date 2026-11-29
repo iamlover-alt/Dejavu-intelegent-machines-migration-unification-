@@ -190,7 +190,8 @@ def run_self_test(store: EpisodeStore) -> list[dict]:
         ends = [event for event in result.episode.trace if isinstance(event, dict) and event.get("event") == "end"]
         nodes = [event.get("node") for event in ends]
         expected = route_sequences(retrieval)[name]
-        if result.episode.outcome != "success" or nodes != expected:
+        expected_outcome = "not_executed" if name == "clearance" else "success"
+        if result.episode.outcome != expected_outcome or nodes != expected:
             raise RuntimeError(f"{name} self-test nodes {nodes} outcome {result.episode.outcome}")
         for event in ends:
             if "latency_ms" not in event or "outcome" not in event:

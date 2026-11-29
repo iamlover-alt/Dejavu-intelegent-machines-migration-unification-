@@ -139,6 +139,40 @@ def _frames(payload: str) -> list[dict]:
     return frames
 
 
+def test_clearance_without_a_transport_never_succeeds(client: TestClient, gateway_app):
+    token = _mint(gateway_app)
+    created = client.post(
+        "/v1/runs",
+        headers=_auth(token),
+        json={
+            "task_type": "clearance",
+            "input": {"brief": "A one-page note.", "agent_ids": ["perplexity", "napkin"]},
+        },
+    )
+    assert created.status_code == 201
+    run_id = created.json()["run_id"]
+    with client.stream("GET", f"/v1/runs/{run_id}/events", headers=_auth(token)) as stream:
+        frames = _frames("".join(stream.iter_text()))
+    assert frames[-1]["event"] == "run.not_executed"
+    assert frames[-1]["data"]["status"] == "not_executed"
+    assert all(frame["event"] != "run.completed" for frame in frames)
+    assert all(frame["data"].get("status") != "succeeded" for frame in frames)
+    run_body = client.get(f"/v1/runs/{run_id}", headers=_auth(token)).json()
+    assert run_body["status"] == "not_executed"
+    assert "succeeded" not in json.dumps(run_body)
+    episode = client.get(f"/v1/episodes/{run_body['episode_id']}", headers=_auth(token)).json()
+    assert episode["outcome"] == "not_executed"
+    clearance = next(
+        event for event in episode["trace"] if event.get("node") == "clearance" and event.get("event") == "end"
+    )
+    assert clearance["outcome"] == "not_executed"
+    ops = client.get("/v1/events", headers=_auth(token)).json()["data"]
+    types = [item["type"] for item in ops]
+    assert "midplane.run.not_executed" in types
+    assert "midplane.run.completed" not in types
+    assert all(item["data"].get("status") != "succeeded" for item in ops)
+
+
 def test_event_stream_resumes_after_last_event_id(client: TestClient, gateway_app):
     token = _mint(gateway_app)
     created = client.post(
@@ -185,6 +219,7 @@ def test_nullable_contract_uses_type_arrays(gateway_app):
         "NodeStartedData",
         "NodeCompletedData",
         "RunCompletedData",
+        "RunNotExecutedData",
         "RunFailedData",
         "RunEvent",
     ):

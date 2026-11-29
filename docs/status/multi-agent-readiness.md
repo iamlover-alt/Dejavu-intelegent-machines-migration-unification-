@@ -21,7 +21,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - `FakeNodeOSField` returns numeric signals. It is not the `dejavu` simulator and not `synthetic-brain-os`.
 - `FakeOwnerVerifier` is the test credential. It refuses to load unless `MIDPLANE_ENV=test`. Device-bound auth is still the missing production verifier.
 - Rail's urllib transport exists and is unused in CI. The ingest URL is documented, not configured.
-- Clearance's run states (`queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`, `not_executed`) are names in the episode output. Clearance has not built them. A run with no `transport_executes` is `not_executed` and `gate_status` `not_enforced`.
+- Clearance's run states (`queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`, `not_executed`) are names in the episode output. Clearance has not built them. A run with no `transport_executes` is `not_executed` end to end: run status, clearance outcome, and `midplane.run.not_executed`. It is not `succeeded`.
 - Desk defaults classify deploy, post, and publish. Every vendor desk is spend until a reviewed allowlist exempts it. That list is empty. `sadtalker`, `kling`, and `runway` stay consent-gated until reviewed.
 
 ## Blocked

@@ -42,7 +42,7 @@ def episode_record_schema() -> dict:
         for name in EPISODE_COLUMNS
     }
     properties["source"]["enum"] = ["dev_guild", "trading", "app"]
-    properties["outcome"]["enum"] = ["success", "error"]
+    properties["outcome"]["enum"] = ["success", "error", "not_executed"]
     return _object_schema(
         "https://schemas.midplane.local/episode-record/v0",
         "EpisodeRecord",

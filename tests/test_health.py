@@ -76,7 +76,7 @@ def test_self_test_covers_each_route_with_the_fake_provider(tmp_path):
     assert [item["route"] for item in reports] == ["code_review", "schema_agent", "clearance", "code_review"]
     assert reports[-1]["retrieval"] is True
     assert "retrieve_context" in reports[-1]["nodes"]
-    assert all(item["outcome"] == "success" for item in reports)
+    assert [item["outcome"] for item in reports] == ["success", "success", "not_executed", "success"]
 
 
 def test_episode_trace_records_node_outcome(tmp_path):

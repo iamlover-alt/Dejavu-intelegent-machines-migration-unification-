@@ -31,6 +31,8 @@ DESK_ACTION_DEFAULTS = {
 # Faces, voices, recordings, and desks that can generate or alter people.
 # kling, runway, and sadtalker stay here until that list is reviewed.
 CONSENT_DESKS = frozenset({"deepswap", "eleven", "did", "cleanup", "otter", "sadtalker", "kling", "runway"})
+# A subject or scope with one of these values does not identify a person or a use.
+_CONSENT_WILDCARDS = frozenset({"anyone", "anybody", "everyone", "everybody", "anything", "any", "all", "*", "whatever"})
 # Reviewed desks that do not count as spend. Empty until a review adds one.
 SPEND_EXEMPT: frozenset[str] = frozenset()
 _ACTIONS = ("deploy", "post", "publish", "spend")
@@ -268,63 +270,76 @@ def proposed_state_for_decision(decision: str) -> str:
 
 
 class ConsentRecorder(Protocol):
-    def lookup(
-        self,
-        *,
-        agent_id: str,
-        digest: str,
-        subject: str | None = None,
-        scope: str | None = None,
-    ) -> ConsentRecord | None:
-        """Return a verified consent record for this step, or None."""
+    def lookup(self, *, agent_id: str, digest: str, subject: str, scope: str) -> ConsentRecord | None:
+        """Return a verified consent record for this agent, digest, subject, and scope."""
+
+
+def consent_wildcard(value: str) -> bool:
+    return value.strip().lower() in _CONSENT_WILDCARDS
+
+
+def consent_declaration(flags: Mapping) -> tuple[tuple[str, ...], str, str | None]:
+    """Subject or subjects, plus one scope, declared on the step. Not a consent record."""
+
+    raw = flags.get("subjects", flags.get("subject"))
+    if isinstance(raw, str):
+        subjects = (raw.strip(),) if raw.strip() else ()
+    elif isinstance(raw, (list, tuple)):
+        subjects = tuple(str(item).strip() for item in raw if str(item).strip())
+    else:
+        subjects = ()
+    scope = str(flags.get("scope") or "").strip()
+    if not subjects or not scope:
+        return subjects, scope, "a consent-gated step must declare its subject and scope"
+    if any(consent_wildcard(item) for item in subjects) or consent_wildcard(scope):
+        return subjects, scope, "consent subject and scope cannot be a wildcard"
+    return subjects, scope, None
 
 
 class FakeConsentRecorder:
     """Test double. A missing recorder fails closed; this one is passed in by tests.
 
-    A record matches only when agent, digest, subject, and scope all agree.
-    Subject and scope are required on the record. Passing them narrows the match.
-    Two records for one agent and digest that differ by subject or scope do not match
-    unless the caller names the subject and scope.
+    A record matches only when agent, digest, subject, and scope are all equal.
+    A blank or wildcard subject or scope never matches.
     """
 
     def __init__(self, records: tuple[ConsentRecord, ...] = ()) -> None:
         self._records = tuple(records)
 
-    def lookup(
-        self,
-        *,
-        agent_id: str,
-        digest: str,
-        subject: str | None = None,
-        scope: str | None = None,
-    ) -> ConsentRecord | None:
-        found: list[ConsentRecord] = []
-        for record in self._records:
-            if not record.complete() or record.agent_id != agent_id or record.digest != digest:
-                continue
-            if subject is not None and record.subject != subject:
-                continue
-            if scope is not None and record.scope != scope:
-                continue
-            found.append(record)
-        if subject is None or scope is None:
-            identities = {(item.subject, item.scope) for item in found}
-            if len(identities) != 1:
-                return None
-            return found[0]
-        if len(found) != 1:
+    def lookup(self, *, agent_id: str, digest: str, subject: str, scope: str) -> ConsentRecord | None:
+        if not str(subject or "").strip() or not str(scope or "").strip():
             return None
-        return found[0]
+        if consent_wildcard(subject) or consent_wildcard(scope):
+            return None
+        for record in self._records:
+            if not record.complete():
+                continue
+            if consent_wildcard(record.subject) or consent_wildcard(record.scope):
+                continue
+            if (
+                record.agent_id == agent_id
+                and record.digest == digest
+                and record.subject == subject
+                and record.scope == scope
+            ):
+                return record
+        return None
 
 
-def _recorded_consent(recorder: ConsentRecorder | None, *, agent_id: str, digest: str) -> ConsentRecord | None:
+def _recorded_consent(
+    recorder: ConsentRecorder | None,
+    *,
+    agent_id: str,
+    digest: str,
+    subject: str,
+    scope: str,
+) -> ConsentRecord | None:
     if recorder is None:
         return None
-    record = recorder.lookup(agent_id=agent_id, digest=digest)
-    if record is None or record.agent_id != agent_id:
+    record = recorder.lookup(agent_id=agent_id, digest=digest, subject=subject, scope=scope)
+    if record is None:
         return None
-    if not record.subject.strip() or not record.scope.strip():
+    if record.agent_id != agent_id or record.subject != subject or record.scope != scope or record.digest != digest:
         return None
     return record
 
@@ -406,8 +421,21 @@ def perform_clearance(
         else:
             step_state = "step_completed"
             if classification["needs_consent"]:
-                recorded_consent = _recorded_consent(recorder, agent_id=step.agent_id, digest=digest)
-                if recorder is None or recorded_consent is None:
+                subjects, scope, binding_error = consent_declaration(flags)
+                if binding_error:
+                    return _failed(events, recorded, f"{step.agent_id}: {binding_error}")
+                matched = recorder is not None and all(
+                    _recorded_consent(
+                        recorder,
+                        agent_id=step.agent_id,
+                        digest=digest,
+                        subject=subject,
+                        scope=scope,
+                    )
+                    is not None
+                    for subject in subjects
+                )
+                if not matched:
                     if recorder is None or mode == "block":
                         step_state = "skipped"
                         held = True
@@ -498,7 +526,8 @@ def perform_clearance(
         "transport_order": ["cli-stdout", "http"],
         "approval_ids": approval_ids,
     }
-    return ClearanceExecution(output=output, step_events=tuple(events), error=None, outcome="success")
+    run_outcome = "not_executed" if not executes else "success"
+    return ClearanceExecution(output=output, step_events=tuple(events), error=None, outcome=run_outcome)
 
 
 def _failed(events: list[dict], recorded: list[dict], message: str) -> ClearanceExecution:

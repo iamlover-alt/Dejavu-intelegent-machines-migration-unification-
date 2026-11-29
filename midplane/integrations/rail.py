@@ -30,6 +30,7 @@ EVENT_TYPES = (
     "midplane.readiness.changed",
     "midplane.run.started",
     "midplane.run.completed",
+    "midplane.run.not_executed",
     "midplane.run.failed",
     "midplane.contract.drift_detected",
     "midplane.contract.drift_resolved",

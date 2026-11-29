@@ -682,7 +682,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         started = time.perf_counter()
         error = state.get("error")
         outcome = state.get("outcome")
-        if outcome not in {"success", "error"}:
+        if outcome not in {"success", "error", "not_executed"}:
             outcome = "error" if error else "success"
         output = state.get("output") or {}
         tool_calls = list(state.get("tool_calls") or [])
@@ -755,7 +755,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             deps.decision_traces.complete_run(
                 run_id=str(state["run_id"]),
                 episode_id=str(state["run_id"]),
-                outcome="success" if outcome == "success" else "fail",
+                outcome="success" if outcome == "success" else "unknown" if outcome == "not_executed" else "fail",
                 outcome_score=quality_score,
                 choice=primary or str(outcome),
                 rationale=(
@@ -809,10 +809,16 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             approvals_enabled=deps.approvals_enabled,
             client_id=str(task.get("client_id") or "local"),
         )
+        if execution.error:
+            node_outcome = "error"
+        elif execution.outcome == "not_executed":
+            node_outcome = "not_executed"
+        else:
+            node_outcome = "success"
         update: dict = {
             "output": execution.output,
             "tool_calls": [],
-            "outcome": "error" if execution.error else "success",
+            "outcome": node_outcome,
         }
         if execution.error:
             update["error"] = execution.error
@@ -820,7 +826,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             "clearance",
             started,
             state,
-            outcome="error" if execution.error else "success",
+            outcome=node_outcome,
         )
         timing["trace"] = list(execution.step_events) + timing["trace"]
         update.update(timing)

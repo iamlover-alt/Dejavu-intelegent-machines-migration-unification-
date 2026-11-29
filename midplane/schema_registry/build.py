@@ -45,6 +45,7 @@ _SSE_PAYLOADS = {
     "node.started": "NodeStartedData",
     "node.completed": "NodeCompletedData",
     "run.completed": "RunCompletedData",
+    "run.not_executed": "RunNotExecutedData",
     "run.failed": "RunFailedData",
 }
 _PYTHON_SQL = {

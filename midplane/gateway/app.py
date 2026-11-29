@@ -183,7 +183,7 @@ class CreateRunRequest(BaseModel):
 
 class CreateRunResponse(BaseModel):
     run_id: str
-    status: Literal["queued", "running", "succeeded", "failed"]
+    status: Literal["queued", "running", "succeeded", "failed", "not_executed"]
 
 
 class RunStatusResponse(BaseModel):
@@ -193,7 +193,7 @@ class RunStatusResponse(BaseModel):
     """
 
     run_id: str
-    status: Literal["queued", "running", "succeeded", "failed"]
+    status: Literal["queued", "running", "succeeded", "failed", "not_executed"]
     task_type: str
     result: dict | None = None
     episode_id: str | None = None
@@ -719,11 +719,38 @@ def create_app(
                         {"node": event["node"], "status": "completed", "at": at},
                     )
                 elif event["type"] == "done":
-                    succeeded = event["outcome"] == "success"
                     episode_id = event["episode_id"]
                     at = utc_now()
                     output = event.get("output") if isinstance(event.get("output"), dict) else {}
-                    if succeeded:
+                    not_executed = event["outcome"] == "not_executed" or output.get("proposed_state") == "not_executed"
+                    succeeded = event["outcome"] == "success" and not not_executed
+                    if not_executed:
+                        _record_event(
+                            gateway,
+                            run_id,
+                            "run.not_executed",
+                            {
+                                "run_id": run_id,
+                                "status": "not_executed",
+                                "episode_id": episode_id,
+                                "at": at,
+                            },
+                        )
+                        _emit(
+                            "midplane.run.not_executed",
+                            "info",
+                            run_id,
+                            {"run_id": run_id, "status": "not_executed"},
+                            episode_id=episode_id,
+                        )
+                        gateway.finish_run(
+                            run_id,
+                            status="not_executed",
+                            result=output or None,
+                            episode_id=episode_id,
+                            error_message=None,
+                        )
+                    elif succeeded:
                         _record_event(
                             gateway,
                             run_id,
@@ -735,7 +762,7 @@ def create_app(
                                 "at": at,
                             },
                         )
-                        if output.get("proposed_state") not in {"awaiting_approval", "skipped", "not_executed"}:
+                        if output.get("proposed_state") not in {"awaiting_approval", "skipped"}:
                             _emit(
                                 "midplane.run.completed",
                                 "info",
@@ -743,6 +770,13 @@ def create_app(
                                 {"run_id": run_id, "status": "succeeded"},
                                 episode_id=episode_id,
                             )
+                        gateway.finish_run(
+                            run_id,
+                            status="succeeded",
+                            result=event["output"],
+                            episode_id=episode_id,
+                            error_message=None,
+                        )
                     else:
                         _record_event(
                             gateway,
@@ -763,13 +797,13 @@ def create_app(
                             {"run_id": run_id, "status": "failed"},
                             episode_id=episode_id,
                         )
-                    gateway.finish_run(
-                        run_id,
-                        status="succeeded" if succeeded else "failed",
-                        result=event["output"] if succeeded else None,
-                        episode_id=episode_id,
-                        error_message=None if succeeded else "The graph run finished with outcome=error.",
-                    )
+                        gateway.finish_run(
+                            run_id,
+                            status="failed",
+                            result=None,
+                            episode_id=episode_id,
+                            error_message="The graph run finished with outcome=error.",
+                        )
         except Exception as exc:
             _record_event(
                 gateway,
@@ -971,7 +1005,9 @@ def create_app(
                         continue
                     yield _format_sse(event)
                     seen = int(event["id"])
-                if record.status in {"succeeded", "failed"} and all(int(event["id"]) <= seen for event in record.events):
+                if record.status in {"succeeded", "failed", "not_executed"} and all(
+                    int(event["id"]) <= seen for event in record.events
+                ):
                     return
                 if time.monotonic() > deadline:
                     return

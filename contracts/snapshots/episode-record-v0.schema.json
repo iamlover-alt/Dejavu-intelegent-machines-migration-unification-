@@ -67,7 +67,8 @@
       "x-audience": "client",
       "enum": [
         "success",
-        "error"
+        "error",
+        "not_executed"
       ]
     },
     "quality_score": {

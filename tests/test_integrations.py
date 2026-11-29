@@ -7,6 +7,7 @@ from pathlib import Path
 from midplane.gateway.app import create_app
 from midplane.graph import run_review
 from midplane.integrations.approvals import ApprovalQueue
+from midplane.ids import sha256_text
 from midplane.integrations.clearance import (
     PROPOSED_STATES,
     ClearanceRun,
@@ -82,6 +83,10 @@ def test_clearance_records_digests_and_not_handoff_text(tmp_path):
     assert len(steps[0]["handoff_digest"]) == 64
     assert result.episode.outputs["proposed_state"] == "not_executed"
     assert result.episode.outputs["gate_status"] == "not_enforced"
+    assert result.episode.outcome == "not_executed"
+    clearance_end = next(event for event in result.episode.trace if event.get("node") == "clearance" and event.get("event") == "end")
+    assert clearance_end["outcome"] == "not_executed"
+    assert result.episode.outcome != "success"
     assert [event["node"] for event in result.episode.trace if event.get("event") == "end"] == [
         "supervisor",
         "router",
@@ -106,6 +111,7 @@ def test_gated_clearance_step_opens_an_approval_and_stays_off_without_the_flag(t
         assert idle.output["gates_applied"] is False
         assert idle.output["proposed_state"] == "not_executed"
         assert idle.output["gate_status"] == "not_enforced"
+        assert idle.outcome == "not_executed"
         assert idle.output["approval_ids"] == []
         assert idle.output["states"] == list(PROPOSED_STATES)
         assert [step["proposed_state"] for step in idle.output["steps"]] == ["not_executed", "not_executed"]
@@ -195,7 +201,7 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
     queue = ApprovalQueue(url, enabled=True)
     monkeypatch.delenv("CLEARANCE_CONSENT_MODE", raising=False)
     try:
-        forged = perform_clearance(
+        missing = perform_clearance(
             {
                 "brief": "Read this aloud",
                 "agent_ids": ["otter"],
@@ -211,19 +217,20 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
                     }
                 ],
             },
-            run_id="run-forged",
+            run_id="run-missing",
             adapter=FakeClearanceAdapter(),
             approvals=queue,
             approvals_enabled=True,
             client_id="ios-dev",
         )
-        digest = forged.output["steps"][0]["handoff_digest"]
+        digest = sha256_text("fake handoff otter 1")
+        binding = {"subject": "the speaker", "scope": "transcription"}
         recorder = FakeConsentRecorder(
             (
                 ConsentRecord(
                     agent_id="otter",
                     subject="the speaker",
-                    scope="otter transcript of this brief",
+                    scope="transcription",
                     recorded_by="owner-1",
                     recorded_at="2026-11-29T00:00:00.000000Z",
                     digest=digest,
@@ -231,7 +238,12 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
             )
         )
         allowed = perform_clearance(
-            {"brief": "Read this aloud", "agent_ids": ["otter"], "transport_executes": True},
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter"],
+                "transport_executes": True,
+                "step_actions": {"otter": binding},
+            },
             run_id="run-consent-ok",
             adapter=FakeClearanceAdapter(),
             approvals=queue,
@@ -242,7 +254,13 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
         monkeypatch.setenv("MIDPLANE_ENV", "test")
         monkeypatch.setenv("CLEARANCE_CONSENT_MODE", "warn")
         warned = perform_clearance(
-            {"brief": "Read this aloud", "agent_ids": ["otter"], "transport_executes": True, "consent_mode": "block"},
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter"],
+                "transport_executes": True,
+                "consent_mode": "block",
+                "step_actions": {"otter": binding},
+            },
             run_id="run-consent-warn",
             adapter=FakeClearanceAdapter(),
             approvals=queue,
@@ -252,9 +270,10 @@ def test_consent_comes_from_the_recorder_and_a_request_cannot_weaken_block(tmp_p
         )
     finally:
         queue.close()
-    assert forged.output["consent_mode"] == "block"
-    assert forged.output["proposed_state"] == "skipped"
-    assert forged.output["approval_ids"] == []
+    assert missing.outcome == "error"
+    assert "subject" in missing.error
+    assert "scope" in missing.error
+    assert missing.output.get("approval_ids", []) == []
     assert allowed.output["steps"][0]["proposed_state"] == "awaiting_approval"
     assert allowed.output["steps"][0]["consent_warning"] is None
     assert [item["kind"] for item in _kinds(url, allowed.output["approval_ids"])] == ["spend"]
@@ -318,7 +337,21 @@ def test_fake_consent_recorder_matches_agent_subject_and_scope():
         digest=digest,
     ) == other_subject
     assert recorder.lookup(agent_id="otter", subject="the speaker", scope="nope", digest=digest) is None
-    assert recorder.lookup(agent_id="otter", digest=digest) is None
+    assert recorder.lookup(agent_id="otter", subject="", scope="otter transcript of this brief", digest=digest) is None
+    wildcard = ConsentRecord(
+        agent_id="otter",
+        subject="Anyone",
+        scope="anything",
+        recorded_by="owner-1",
+        recorded_at="2026-11-29T00:00:00.000000Z",
+        digest=digest,
+    )
+    assert FakeConsentRecorder((wildcard,)).lookup(
+        agent_id="otter", subject="Anyone", scope="anything", digest=digest
+    ) is None
+    assert FakeConsentRecorder((wildcard,)).lookup(
+        agent_id="otter", subject="the speaker", scope="transcription", digest=digest
+    ) is None
 
 
 def test_warn_consent_mode_is_refused_outside_test(tmp_path, monkeypatch, caplog):
@@ -342,6 +375,60 @@ def test_warn_consent_mode_is_refused_outside_test(tmp_path, monkeypatch, caplog
     monkeypatch.setenv("MIDPLANE_ENV", "test")
     assert consent_mode_from_env() == "warn"
     refuse_consent_warn_outside_test()
+
+
+def test_wildcard_consent_does_not_open_the_gate(tmp_path):
+    url = f"sqlite:///{tmp_path / 'ops.sqlite'}"
+    queue = ApprovalQueue(url, enabled=True)
+    digest = sha256_text("fake handoff otter 1")
+    wildcard = FakeConsentRecorder(
+        (
+            ConsentRecord(
+                agent_id="otter",
+                subject="Anyone",
+                scope="anything",
+                recorded_by="owner-1",
+                recorded_at="2026-11-29T00:00:00.000000Z",
+                digest=digest,
+            ),
+        )
+    )
+    try:
+        refused = perform_clearance(
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter"],
+                "transport_executes": True,
+                "step_actions": {"otter": {"subject": "Anyone", "scope": "anything"}},
+            },
+            run_id="run-wild",
+            adapter=FakeClearanceAdapter(),
+            approvals=queue,
+            approvals_enabled=True,
+            client_id="ios-dev",
+            recorder=wildcard,
+        )
+        held = perform_clearance(
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter"],
+                "transport_executes": True,
+                "step_actions": {"otter": {"subjects": ["the speaker"], "scope": "transcription"}},
+            },
+            run_id="run-held",
+            adapter=FakeClearanceAdapter(),
+            approvals=queue,
+            approvals_enabled=True,
+            client_id="ios-dev",
+            recorder=wildcard,
+        )
+    finally:
+        queue.close()
+    assert refused.outcome == "error"
+    assert "wildcard" in refused.error
+    assert held.output["proposed_state"] == "skipped"
+    assert held.output["approval_ids"] == []
+    assert held.outcome == "success"
 
 
 def test_each_gated_action_gets_its_own_approval(tmp_path):

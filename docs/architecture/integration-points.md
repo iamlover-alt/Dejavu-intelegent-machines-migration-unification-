@@ -79,7 +79,7 @@ Run states are not built in Clearance. All eight are proposed and Clearance-owne
 | `completed` | `midplane.run.completed` when the transport finished with nothing waiting or skipped |
 | `failed` | `midplane.run.failed` |
 | `skipped` | a held or rejected step. The run is not `midplane.run.completed` |
-| `not_executed` | the transport did not send execute. `gate_status` is `not_enforced`. The run is not `midplane.run.completed` |
+| `not_executed` | the transport did not send execute. `gate_status` is `not_enforced`. The run status is `not_executed`, the clearance node outcome is `not_executed`, and the ops event is `midplane.run.not_executed`. It is not `succeeded` and it is not `midplane.run.completed` |
 
 Gates follow what the step does, not which desk ran it. A declared action is added to the desk default. It never replaces that default:
 
@@ -97,6 +97,8 @@ Every catalog desk counts as spend until a review adds it to the allowlist. Whic
 Faces, voices, and recordings (`deepswap`, `eleven`, `did`, `cleanup`, `otter`) need consent before the step can run. `sadtalker`, `kling`, and `runway` are on that list too, because they can generate or alter people. Whether they stay there after review is an open question.
 
 Consent is a record of subject, scope, who recorded it, when, and the step digest. It comes from a `ConsentRecorder`. A request body cannot carry it. With no recorder configured the step stays held.
+
+A consent-gated step declares its subject or subjects and its scope before the gate runs. Examples of a scope are `voice_clone`, `face_swap`, and `transcription`. A step that is missing either one is rejected. The recorder matches agent, digest, subject, and scope exactly. Wildcard values such as `anyone` or `anything` are rejected and do not satisfy the gate.
 
 Owner decision 2026-11-28: block until consent is recorded. William chose this directly in Platform Architect's chat. `CLEARANCE_CONSENT_MODE` defaults to `block`, and a request cannot set another mode. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is allowed only when `MIDPLANE_ENV=test`. Outside test, startup refuses it, and a read of the setting treats it as `block` and logs an error. When a recorder is configured and the setting is `warn`, a missing record does not hold the step. It is not the operating mode. No recorder still holds the step. The test recorder matches agent, subject, and scope together with the step digest.
 
@@ -121,7 +123,7 @@ Outbound events are CloudEvents. The mid-plane writes them to a local outbox (`o
 - Poll fallback: `GET /v1/events?after=<cursor>` reads the outbox. `after` is the last event id. This route is internal and does not call Rail.
 - Auth on the webhook: `Authorization: Bearer` from `MIDPLANE_RAIL_TOKEN`, and `X-Rail-Signature: t=<unix>,v1=<hex>`. `v1` is HMAC-SHA256 over `<t>.<raw body>` with `MIDPLANE_RAIL_SIGNING_SECRET`. Rail rejects a timestamp more than five minutes off. The token and the secret are not logged.
 - Fields: `specversion` `1.0`, `id` (ULID), `type`, `source` `midplane/gateway`, `time`, `severity` (`info`, `warn`, `critical`), `subject`, `data`, plus `dataschema`, `episodeid` and `traceid` when a run has them, and `contractversion`.
-- Types: `midplane.health.changed`, `midplane.readiness.changed`, `midplane.run.started`, `midplane.run.completed`, `midplane.run.failed`, `midplane.contract.drift_detected`, `midplane.contract.drift_resolved`, `midplane.approval.requested`, `midplane.approval.decided`.
+- Types: `midplane.health.changed`, `midplane.readiness.changed`, `midplane.run.started`, `midplane.run.completed`, `midplane.run.not_executed`, `midplane.run.failed`, `midplane.contract.drift_detected`, `midplane.contract.drift_resolved`, `midplane.approval.requested`, `midplane.approval.decided`. A Clearance run that never executes emits `midplane.run.not_executed`, not `midplane.run.completed`.
 
 The pump posts every outbox event once the URL is set. It does not pre-filter. Rail's routing decides what becomes a request: warn and critical events, failed runs, and drift alerts become requests, and info events go to the dashboard. This repo does not implement that routing.
 
