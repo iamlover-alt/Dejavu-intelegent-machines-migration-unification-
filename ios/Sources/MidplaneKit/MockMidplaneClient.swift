@@ -211,8 +211,8 @@ public actor MockMidplaneClient: MidplaneClient {
     }
 
     /// Sample pages for offline mode, copied from `midplane/gateway/roster.json`.
-    /// `id` and `kind` are open strings. These rows are not a closed set of roles.
-    /// The cursor is opaque to callers.
+    /// Callers render every entry. `id` and `kind` are open strings and match the gateway roster.
+    /// These rows are not a closed set of roles. The cursor is opaque to callers.
     private static let roster: [RosterEntry] = [
         RosterEntry(id: "bot-builder", name: "bot-builder", title: "Bot Builder", kind: "surface", status: "active"),
         RosterEntry(id: "storefront", name: "storefront", title: "Storefront", kind: "surface", status: "active"),
