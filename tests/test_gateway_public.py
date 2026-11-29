@@ -129,3 +129,16 @@ def test_signed_in_user_can_start_a_fake_code_review_run(tmp_path):
     episodes = client.get("/v1/episodes")
     assert episodes.status_code == 200
     assert any(item["episode_id"] for item in episodes.json()["data"])
+
+
+def test_boot_installs_ops_and_user_tokens_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("MIDPLANE_API_TOKEN", "mp_test_ops_token_for_suite")
+    monkeypatch.setenv("MIDPLANE_USER_TOKEN", "mp_test_user_token_for_suite")
+    app = _app(tmp_path)
+    client = _client(app)
+    ops = client.get("/v1/agents", headers={"Authorization": "Bearer mp_test_ops_token_for_suite"})
+    user = client.get("/v1/agents", headers={"Authorization": "Bearer mp_test_user_token_for_suite"})
+    wrong = client.get("/v1/agents", headers={"Authorization": "Bearer mp_test_wrong_token_for_suite"})
+    assert ops.status_code == 200
+    assert user.status_code == 200
+    assert wrong.status_code == 401

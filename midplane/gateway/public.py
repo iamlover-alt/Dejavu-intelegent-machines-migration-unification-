@@ -119,20 +119,30 @@ class SessionAuthMiddleware:
         await self.app(scope, receive, send)
 
 
-def install_key_from_env(store: GatewayStore, pepper: str) -> None:
-    """Load MIDPLANE_API_TOKEN into the key store without printing it."""
+# Boot reinstalls every listed env token into the key store. Values are never
+# printed. MIDPLANE_API_TOKEN is the ops key; MIDPLANE_USER_TOKEN is the
+# sign-in key the operator pastes at /app.
+TOKEN_ENV_VARS = ("MIDPLANE_API_TOKEN", "MIDPLANE_USER_TOKEN")
 
-    token = os.environ.get("MIDPLANE_API_TOKEN", "").strip()
-    if not token:
-        return
-    digest = hash_token(token, pepper)
-    if store.find_active_key(digest) is None:
-        store.insert_key(
-            key_id="key_" + uuid.uuid4().hex[:16],
-            key_hash=digest,
-            key_prefix=token[:12],
-            client_id=CLIENT_ID,
-        )
+
+def install_key_from_env(store: GatewayStore, pepper: str) -> int:
+    """Load API tokens from env into the key store without printing them."""
+
+    installed = 0
+    for name in TOKEN_ENV_VARS:
+        token = os.environ.get(name, "").strip()
+        if not token:
+            continue
+        digest = hash_token(token, pepper)
+        if store.find_active_key(digest) is None:
+            store.insert_key(
+                key_id="key_" + uuid.uuid4().hex[:16],
+                key_hash=digest,
+                key_prefix=token[:12],
+                client_id=CLIENT_ID,
+            )
+        installed += 1
+    return installed
 
 
 def _cookie_secure(request: Request) -> bool:

@@ -1,7 +1,7 @@
 # Optional Blueprint for the mid-plane gateway.
 # Free compute only. Do not add a disk, Postgres, or a paid plan.
 # Secrets are not stored in this file; set them in the Render dashboard
-# or via the API (MIDPLANE_API_TOKEN, MIDPLANE_KEY_PEPPER).
+# or via the API (MIDPLANE_API_TOKEN, MIDPLANE_USER_TOKEN, MIDPLANE_KEY_PEPPER).
 
 services:
   - type: web
@@ -36,6 +36,8 @@ services:
       - key: MIDPLANE_DATABASE_URL
         value: sqlite:////tmp/midplane.sqlite
       - key: MIDPLANE_API_TOKEN
+        sync: false
+      - key: MIDPLANE_USER_TOKEN
         sync: false
       - key: MIDPLANE_KEY_PEPPER
         sync: false
