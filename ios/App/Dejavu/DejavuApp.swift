@@ -3,11 +3,23 @@ import SwiftUI
 @main
 struct DejavuApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var rail = RailModel()
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(model)
+            TabView {
+                RootView()
+                    .tabItem {
+                        Label("Mid-plane", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                RailRootView()
+                    .tabItem {
+                        Label("Rail", systemImage: "tray.full")
+                    }
+            }
+            .tint(Theme.copper)
+            .environmentObject(model)
+            .environmentObject(rail)
         }
     }
 }

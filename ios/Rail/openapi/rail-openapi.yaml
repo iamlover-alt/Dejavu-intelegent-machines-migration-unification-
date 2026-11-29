@@ -1,0 +1,1820 @@
+openapi: 3.1.0
+info:
+  title: Rail API
+  version: 0.1.0
+  summary: Internal ops hub for Dejavú Intelligent Machines
+  description: |
+    HTTP API for Rail (https://rail-ops-hub.fly.dev). Schemas are derived from
+    the Prisma models and route handlers in the ops-hub codebase.
+
+    Successful responses use `{ "data": ... }` except `GET /api/health`, which
+    returns `{ "ok": true }`. Errors use `{ "error": { "code", "message" } }`.
+    List endpoints also return `meta.page`, `meta.pageSize`, and `meta.total`.
+
+    Authenticate with the `rail_session` HttpOnly cookie or
+    `Authorization: Bearer <token>`. Admin-issued automation tokens act as the
+    creating admin. The per-user mobile token and mid-plane event ingress
+    operations are tagged `x-status: proposed` and are not built yet.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-UNLICENSED
+servers:
+  - url: https://rail-ops-hub.fly.dev
+    description: Production
+  - url: http://127.0.0.1:4317
+    description: Local development
+tags:
+  - name: Health
+    description: Public liveness and database check.
+  - name: Auth
+    description: |
+      Magic-link and cookie session routes, plus (proposed) per-user mobile
+      tokens. There is no REST endpoint to redeem the 6-digit code. The login
+      page uses the Next.js server action `redeemSignInCodeAction`, which calls
+      `redeemSignInCode(email, code)`. The proposed `POST /api/auth/mobile-token`
+      is the intended native-app replacement.
+  - name: Requests
+    description: Intake, routing, comments, and approvals.
+  - name: Reports
+    description: Desk queues and company-board overview counts.
+  - name: Events
+    description: Mid-plane ingress. Proposed (not built).
+security: []
+paths:
+  /api/health:
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Database check
+      description: "Public. Returns a bare `{ \"ok\": true }` body, not wrapped in `data`."
+      security: []
+      responses:
+        "200":
+          description: Database answered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                ok: true
+        "503":
+          description: Database did not answer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                ok: false
+
+
+  /api/auth/magic-link:
+    post:
+      operationId: createMagicLink
+      tags: [Auth]
+      summary: Email a one-time sign-in link and a 6-digit code
+      description: |
+        Public. Body field is `email`. If the address is on the roster, Rail
+        issues a 20-minute magic link and an independent 6-digit code. The
+        JSON body never includes the code or a production sign-in link.
+        `delivered` is `email` when mail was sent, `local` when a development
+        `devLink` is returned, and `none` when the address is unknown or
+        inactive (the message is deliberately vague).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MagicLinkRequest"
+            example:
+              email: alex.nguyen@rail.test
+      responses:
+        "200":
+          description: Issued or a vague acknowledgement.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MagicLinkEnvelope"
+              examples:
+                emailed:
+                  value:
+                    data:
+                      delivered: email
+                      devLink: null
+                      message: Sign-in link sent.
+                unknown:
+                  value:
+                    data:
+                      delivered: none
+                      devLink: null
+                      message: If that email is on the roster, a sign-in link was issued.
+        "400":
+          description: Missing email (`invalid_email`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                error:
+                  code: invalid_email
+                  message: Email is required.
+        "429":
+          description: Too many sign-in links (`rate_limited`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Mail is not configured in production (`mail_unconfigured`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /auth/verify:
+    get:
+      operationId: verifyMagicLink
+      tags: [Auth]
+      summary: Redeem the magic-link token and start a cookie session
+      description: |
+        Public browser redirect, not a JSON API. Query parameter `token` is
+        the one-time magic-link secret. A valid unused token (20-minute
+        lifetime) creates a session, sets the `rail_session` cookie, and
+        redirects to `/dashboard`. A missing, used, or expired token redirects
+        to `/login?error=link`. Redeeming the link does not spend the 6-digit
+        code. There is no REST body.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: One-time magic-link secret from the sign-in email.
+          schema:
+            type: string
+      responses:
+        "302":
+          description: |
+            Success redirects to `/dashboard` and sets `rail_session`. Failure
+            redirects to `/login?error=link` and does not set a session cookie.
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+            Set-Cookie:
+              schema:
+                type: string
+                description: Present on success. Name is `rail_session`.
+
+  /api/auth/me:
+    get:
+      operationId: getAuthMe
+      tags: [Auth]
+      summary: Current person and session
+      description: |
+        Cookie-only. Does not accept a Bearer token. `session.expiresAt` and
+        `session.idleTimeout` are always `null`.
+      security:
+        - cookieSession: []
+      responses:
+        "200":
+          description: Signed-in person and session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeEnvelope"
+              example:
+                data:
+                  user:
+                    id: cluseralex0000001
+                    name: Alex Nguyen
+                    email: alex.nguyen@rail.test
+                    role: REQUESTER
+                    title: Account manager
+                    active: true
+                  session:
+                    id: clsessalexphone01
+                    userId: cluseralex0000001
+                    createdAt: "2026-11-25T18:04:11.000Z"
+                    lastSeenAt: "2026-11-28T21:10:00.000Z"
+                    revokedAt: null
+                    expiresAt: null
+                    idleTimeout: null
+                    userAgent: Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)
+                    ip: 203.0.113.10
+                    current: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/auth/refresh:
+    post:
+      operationId: refreshSessionCookie
+      tags: [Auth]
+      summary: Rewrite the 400-day session cookie
+      description: |
+        Cookie-only. Does not accept a Bearer token. Rewrites the existing
+        `rail_session` cookie with a fresh 400-day max-age. This is a no-op
+        for session validity; the server does not expire sessions. Returns
+        204 with no body.
+      security:
+        - cookieSession: []
+      responses:
+        "204":
+          description: Cookie rewritten. Empty body.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                description: The same `rail_session` value, new max-age.
+        "401":
+          description: No active cookie session (`unauthorized`). The cookie is cleared.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                error:
+                  code: unauthorized
+                  message: Session is not active.
+
+  /api/auth/logout:
+    post:
+      operationId: logout
+      tags: [Auth]
+      summary: Sign out this browser device only
+      description: |
+        Cookie-only. Reads the `rail_session` cookie, revokes that session
+        if present, clears the cookie, and returns `{ "data": { "signedOut": true } }`
+        even if no cookie was sent. It does not read `Authorization`. A native
+        client holding only a bearer token cannot sign out this way; use
+        `DELETE /api/sessions/{id}` instead.
+      security: []
+      responses:
+        "200":
+          description: Cookie cleared. The cookie session, if any, is revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignedOutEnvelope"
+              example:
+                data:
+                  signedOut: true
+
+  /api/auth/mobile-token:
+    post:
+      operationId: createMobileToken
+      tags: [Auth]
+      summary: Exchange a 6-digit code for a per-user bearer token
+      description: |
+        Proposed (not built). Verifies the 6-digit sign-in code with the same
+        rules as `redeemSignInCode` (fields `email` and `code`, 20-minute
+        lifetime, independent of the magic link, max 5 attempts) and issues a
+        long-lived per-user bearer token backed by a Session row. The token is
+        hashed at rest, valid until revoked, listed and revocable under
+        Sessions, consistent with Rail's no-auto-logout rule. `device_name` is
+        stored on that session the way `userAgent` is today.
+
+        Response is `{ "data": { "token", "tokenId", "user" } }`. `token` is
+        the secret (returned once). `tokenId` is the Session `id`. `user`
+        matches `publicUser`. Shipping this also means accepting that session
+        token as `Authorization: Bearer` (today Bearer only matches admin
+        `ApiToken` rows).
+
+        The device revokes itself with the existing `DELETE /api/sessions/{tokenId}`
+        (the session owner or an admin). `POST /api/auth/logout` does not
+        apply; it only reads the `rail_session` cookie.
+      x-status: proposed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MobileTokenRequest"
+            example:
+              email: alex.nguyen@rail.test
+              code: "482193"
+              device_name: William's iPhone
+      responses:
+        "201":
+          description: Token issued. The secret is returned once.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MobileTokenEnvelope"
+              example:
+                data:
+                  token: Tz0exampleMobileTokenSecret_doNotReuse
+                  tokenId: clsessalexphone01
+                  user:
+                    id: cluseralex0000001
+                    name: Alex Nguyen
+                    email: alex.nguyen@rail.test
+                    role: REQUESTER
+                    title: Account manager
+                    active: true
+        "400":
+          description: Invalid or expired code (`invalid_link`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Account is not active (`inactive`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Too many attempts (`rate_limited`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/requests:
+    get:
+      operationId: listRequests
+      tags: [Requests]
+      summary: List and filter requests
+      description: |
+        Default sort is `updatedAt` descending. `direction` is `desc` unless
+        it is exactly `asc`. `sort=priority` orders by `priorityRank` and
+        inverts the requested direction so urgent items still come first when
+        direction is omitted or `desc`.
+
+        `lane` is applied first and overwrites the matching identity filter:
+
+        - `desk` sets `ownerId` to the caller (a client `ownerId` is ignored).
+          If both `stage` and `attention` are omitted, sets `attention=open`.
+        - `approvals` sets `approverId` to the caller (a client `approverId`
+          is ignored) and overwrites `stage` to `WAITING_ON_APPROVAL` (a
+          client `stage` is ignored). A client `attention` is still applied
+          on top (for example `attention=overdue` keeps that stage and adds
+          `dueDate < now`).
+        - `opened` sets `requesterEmail` to the caller (a client
+          `requesterEmail` is ignored). If `stage` is omitted, sets
+          `attention` to the provided value or `open`.
+
+        After that, `listRequests` applies the remaining filters. If `stage`
+        is set, that exact stage is used. Otherwise `attention=waiting`
+        selects `WAITING_ON_APPROVAL`, and `attention` of `open`, `overdue`,
+        or `stale` selects the open stages (`NEW`, `IN_PROGRESS`,
+        `WAITING_ON_APPROVAL`). `attention=overdue` also requires `dueDate < now`.
+        `attention=stale` also requires `lastActivityAt` older than `staleDays`
+        (default 5). Other filters (`q`, `category`, `priority`, paging) still
+        apply.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+          description: Search title, description, requester, or R-number.
+        - name: stage
+          in: query
+          schema: { $ref: "#/components/schemas/Stage" }
+        - name: category
+          in: query
+          schema: { $ref: "#/components/schemas/Category" }
+        - name: priority
+          in: query
+          schema: { $ref: "#/components/schemas/Priority" }
+        - name: ownerId
+          in: query
+          schema: { type: string }
+        - name: approverId
+          in: query
+          schema: { type: string }
+        - name: requesterEmail
+          in: query
+          schema: { type: string, format: email }
+        - name: lane
+          in: query
+          description: |
+            Caller-scoped shortcut applied before other filters. `desk`
+            overwrites `ownerId` and defaults `attention` to `open` when both
+            `stage` and `attention` are omitted. `approvals` overwrites
+            `approverId` and overwrites `stage` to `WAITING_ON_APPROVAL`.
+            `opened` overwrites `requesterEmail` and, if `stage` is omitted,
+            sets `attention` to the provided value or `open`. See the
+            operation description.
+          schema:
+            type: string
+            enum: [desk, approvals, opened]
+        - name: attention
+          in: query
+          description: |
+            Applied after `lane`. Ignored for stage selection when `stage` is
+            already set, but `overdue` and `stale` still add their date
+            filters. See the operation description.
+          schema:
+            type: string
+            enum: [open, overdue, stale, waiting]
+        - name: sort
+          in: query
+          description: Default is `updatedAt`.
+          schema:
+            type: string
+            enum: [updatedAt, createdAt, dueDate, priority, title, number]
+            default: updatedAt
+        - name: direction
+          in: query
+          description: "Default is `desc`. Only the exact value `asc` is ascending; any other or omitted value is `desc`."
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: staleDays
+          in: query
+          schema: { type: integer, minimum: 1, default: 5 }
+      responses:
+        "200":
+          description: Page of requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestListEnvelope"
+              example:
+                data:
+                  - id: clreq1042laptop01
+                    number: 1042
+                    key: R-1042
+                    title: Replacement laptop for Avery Cole
+                    description: Avery starts Thursday on the brand team. They need a 14-inch machine, imaged with the design stack, before orientation.
+                    category: IT
+                    priority: HIGH
+                    stage: IN_PROGRESS
+                    requester:
+                      name: Alex Nguyen
+                      email: alex.nguyen@rail.test
+                    dueDate: "2026-12-01T23:59:59.999Z"
+                    approvalRequired: false
+                    approvalStatus: NOT_REQUIRED
+                    owner:
+                      id: cluserjordan0001
+                      name: Jordan Hale
+                      email: jordan.hale@rail.test
+                      role: AGENT
+                      title: IT lead
+                      active: true
+                    approver: null
+                    createdAt: "2026-11-26T21:15:00.000Z"
+                    updatedAt: "2026-11-28T18:12:00.000Z"
+                    lastActivityAt: "2026-11-28T18:12:00.000Z"
+                    overdue: false
+                    stale: false
+                  - id: clreq1043badge01
+                    number: 1043
+                    key: R-1043
+                    title: Badge access for the 4th floor studio
+                    description: The spring campaign team is using Studio B for the next three weeks. Alex and two contractors need badge access before Monday's shoot.
+                    category: FACILITIES
+                    priority: MEDIUM
+                    stage: NEW
+                    requester:
+                      name: Alex Nguyen
+                      email: alex.nguyen@rail.test
+                    dueDate: "2026-11-27T23:59:59.999Z"
+                    approvalRequired: false
+                    approvalStatus: NOT_REQUIRED
+                    owner:
+                      id: cluserlena0000001
+                      name: Lena Ortiz
+                      email: lena.ortiz@rail.test
+                      role: AGENT
+                      title: Workplace
+                      active: true
+                    approver: null
+                    createdAt: "2026-11-26T21:20:00.000Z"
+                    updatedAt: "2026-11-26T21:20:00.000Z"
+                    lastActivityAt: "2026-11-26T21:20:00.000Z"
+                    overdue: true
+                    stale: false
+                meta:
+                  page: 1
+                  pageSize: 25
+                  total: 2
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createRequest
+      tags: [Requests]
+      summary: Create a request (intake)
+      description: |
+        Starts at stage `NEW`. If `ownerId` is omitted, the category routing
+        rule assigns an active agent or admin. `approvalRequired: true`
+        requires `approverId`. Priority defaults to `MEDIUM`.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRequest"
+            example:
+              title: Badge for the studio
+              description: Two contractors need 4th floor access on Monday.
+              category: FACILITIES
+              priority: HIGH
+              requesterName: Alex Nguyen
+              requesterEmail: alex.nguyen@rail.test
+              dueDate: "2026-11-24"
+              approvalRequired: false
+      responses:
+        "201":
+          description: Created, including the activity log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/requests/{id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+    get:
+      operationId: getRequest
+      tags: [Requests]
+      summary: Get one request plus activity
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request with activities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetailEnvelope"
+              example:
+                data:
+                  id: clreq1042laptop01
+                  number: 1042
+                  key: R-1042
+                  title: Replacement laptop for Avery Cole
+                  description: Avery starts Thursday on the brand team. They need a 14-inch machine, imaged with the design stack, before orientation. The old loaner they used last month has a failing battery.
+                  category: IT
+                  priority: HIGH
+                  stage: IN_PROGRESS
+                  requester:
+                    name: Alex Nguyen
+                    email: alex.nguyen@rail.test
+                  dueDate: "2026-12-01T23:59:59.999Z"
+                  approvalRequired: false
+                  approvalStatus: NOT_REQUIRED
+                  owner:
+                    id: cluserjordan0001
+                    name: Jordan Hale
+                    email: jordan.hale@rail.test
+                    role: AGENT
+                    title: IT lead
+                    active: true
+                  approver: null
+                  createdBy:
+                    id: cluseralex0000001
+                    name: Alex Nguyen
+                    email: alex.nguyen@rail.test
+                    role: REQUESTER
+                    title: Account manager
+                    active: true
+                  createdAt: "2026-11-26T21:15:00.000Z"
+                  updatedAt: "2026-11-28T18:12:00.000Z"
+                  lastActivityAt: "2026-11-28T18:12:00.000Z"
+                  overdue: false
+                  stale: false
+                  activities:
+                    - id: clact1042comment1
+                      type: COMMENT
+                      body: Ordered a 14-inch. It arrives Thursday morning and I'll image it before handoff.
+                      createdAt: "2026-11-28T18:12:00.000Z"
+                      actor:
+                        id: cluserjordan0001
+                        name: Jordan Hale
+                        email: jordan.hale@rail.test
+                    - id: clact1042stage01
+                      type: STAGE_CHANGE
+                      body: Stage changed from New to In progress.
+                      createdAt: "2026-11-27T09:15:00.000Z"
+                      actor:
+                        id: cluserjordan0001
+                        name: Jordan Hale
+                        email: jordan.hale@rail.test
+                    - id: clact1042create1
+                      type: CREATED
+                      body: Opened by Alex Nguyen. Routed to Jordan Hale.
+                      createdAt: "2026-11-26T21:15:00.000Z"
+                      actor:
+                        id: cluseralex0000001
+                        name: Alex Nguyen
+                        email: alex.nguyen@rail.test
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateRequest
+      tags: [Requests]
+      summary: Update fields, stage, or owner
+      description: |
+        There is no separate assign endpoint. Send `ownerId` to reassign, or
+        `stage` to move the request. Allowed transitions are from
+        `TRANSITIONS` in the app. Moving to `WAITING_ON_APPROVAL` requires an
+        approver. Moving to `DONE` fails while sign-off is required and not
+        yet approved. Agents and admins may edit. A requester may only cancel
+        an open request they opened.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRequest"
+            examples:
+              assign:
+                value: { ownerId: cluserowner0001 }
+              stage:
+                value: { stage: IN_PROGRESS }
+      responses:
+        "200":
+          description: Updated request, including the activity log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/requests/{id}/comments:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+    post:
+      operationId: addRequestComment
+      tags: [Requests]
+      summary: Add a comment
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommentBody"
+            example:
+              body: Vendor can come Tuesday.
+      responses:
+        "201":
+          description: Comment recorded. Returns the request with activities.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/requests/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+    post:
+      operationId: approveRequest
+      tags: [Requests]
+      summary: Approve a waiting request and close it
+      description: |
+        The request must be `WAITING_ON_APPROVAL`. The caller must be the
+        named approver or an admin. Sets `stage` to `DONE` and
+        `approvalStatus` to `APPROVED`. `note` is optional.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalBody"
+            example:
+              note: Account name matches the W-9.
+      responses:
+        "200":
+          description: Approved and closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/requests/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+    post:
+      operationId: rejectRequest
+      tags: [Requests]
+      summary: Return a waiting request to its owner
+      description: |
+        The request must be `WAITING_ON_APPROVAL`. The caller must be the
+        named approver or an admin. `note` is required. Sets `stage` to
+        `IN_PROGRESS` and `approvalStatus` to `RETURNED`. This does not close
+        the request. Use `PATCH` with `stage: REJECTED` to close it instead.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnBody"
+            example:
+              note: Account name does not match the W-9.
+      responses:
+        "200":
+          description: Returned to in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetailEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/reports/overview:
+    get:
+      operationId: getOverviewReport
+      tags: [Reports]
+      summary: Company board counts plus overdue and stale items
+      description: |
+        The `overdue` and `stale` arrays are not capped; `getOverview` loads
+        every matching open request (no `take`). By contrast, each list on
+        `GET /api/reports/desk` is capped at 5 items, while the desk counts
+        are the full totals.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      parameters:
+        - name: staleDays
+          in: query
+          schema: { type: integer, minimum: 1, default: 5 }
+      responses:
+        "200":
+          description: Overview report. The overdue and stale arrays are uncapped.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverviewEnvelope"
+              example:
+                data:
+                  staleDays: 5
+                  counts:
+                    open: 9
+                    overdue: 2
+                    waiting: 2
+                    doneThisWeek: 1
+                    byStage:
+                      NEW: 3
+                      IN_PROGRESS: 4
+                      WAITING_ON_APPROVAL: 2
+                      DONE: 3
+                      REJECTED: 0
+                      CANCELLED: 1
+                  byOwner:
+                    - id: cluserjordan0001
+                      name: Jordan Hale
+                      email: jordan.hale@rail.test
+                      open: 3
+                    - id: cluserlena0000001
+                      name: Lena Ortiz
+                      email: lena.ortiz@rail.test
+                      open: 2
+                  unassigned: 1
+                  byCategory:
+                    IT: 3
+                    FACILITIES: 2
+                    FINANCE: 2
+                    HR: 1
+                    OTHER: 1
+                  overdue:
+                    - id: clreq1043badge01
+                      number: 1043
+                      key: R-1043
+                      title: Badge access for the 4th floor studio
+                      description: The spring campaign team is using Studio B for the next three weeks.
+                      category: FACILITIES
+                      priority: MEDIUM
+                      stage: NEW
+                      requester:
+                        name: Alex Nguyen
+                        email: alex.nguyen@rail.test
+                      dueDate: "2026-11-27T23:59:59.999Z"
+                      approvalRequired: false
+                      approvalStatus: NOT_REQUIRED
+                      owner:
+                        id: cluserlena0000001
+                        name: Lena Ortiz
+                        email: lena.ortiz@rail.test
+                        role: AGENT
+                        title: Workplace
+                        active: true
+                      approver: null
+                      createdAt: "2026-11-26T21:20:00.000Z"
+                      updatedAt: "2026-11-26T21:20:00.000Z"
+                      lastActivityAt: "2026-11-26T21:20:00.000Z"
+                      overdue: true
+                      stale: false
+                  stale: []
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/reports/desk:
+    get:
+      operationId: getDeskReport
+      tags: [Reports]
+      summary: The caller's own open work
+      description: |
+        Up to five items each for requests the caller owns, approvals waiting
+        on them, and requests they opened, plus the full counts.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Desk report.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeskEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/sessions:
+    get:
+      operationId: listSessions
+      tags: [Auth]
+      summary: List sessions the caller may see
+      description: |
+        Cookie or Bearer. Non-admins see only their own sessions, including
+        revoked ones. Admins see everyone. Ordered by `revokedAt` ascending
+        (active first) then `lastSeenAt` descending. The `current` flag is
+        true only for the cookie session on this request; a Bearer caller
+        (admin automation token today) gets `current: false` on every row
+        because `sessionToken` is only set for cookie auth.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Sessions, including revoked rows.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListEnvelope"
+              example:
+                data:
+                  - id: clsessalexphone01
+                    userId: cluseralex0000001
+                    user:
+                      id: cluseralex0000001
+                      name: Alex Nguyen
+                      email: alex.nguyen@rail.test
+                      role: REQUESTER
+                      title: Account manager
+                      active: true
+                    createdAt: "2026-11-25T18:04:11.000Z"
+                    lastSeenAt: "2026-11-28T21:10:00.000Z"
+                    revokedAt: null
+                    expiresAt: null
+                    idleTimeout: null
+                    userAgent: William's iPhone
+                    ip: 203.0.113.10
+                    current: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/sessions/{id}:
+    delete:
+      operationId: revokeSession
+      tags: [Auth]
+      summary: Revoke one session
+      description: |
+        Cookie or Bearer. The session owner or an admin may revoke it.
+        Returns `{ "data": { "revoked": true } }`. If the revoked row is the
+        current cookie session, the `rail_session` cookie is cleared.
+
+        This is how a proposed mobile token device revokes itself: call this
+        path with `{id}` equal to the `tokenId` (Session id) returned by
+        `POST /api/auth/mobile-token`. `POST /api/auth/logout` cannot do this,
+        because it only reads the cookie.
+      security:
+        - cookieSession: []
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Session id (the proposed mobile `tokenId`).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session revoked (or already revoked).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokedEnvelope"
+              example:
+                data:
+                  revoked: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/sessions/revoke-others:
+    post:
+      operationId: revokeOtherSessions
+      tags: [Auth]
+      summary: Sign out every other device for the current person
+      description: |
+        Cookie-only. `withApi` only supplies `sessionToken` for cookie
+        sessions, and this handler returns 400 `bad_request` ("A browser
+        session is required.") when that is missing. A Bearer-only client
+        cannot call this. Revokes every other unrevoked session for the
+        caller and leaves the current cookie session intact.
+      security:
+        - cookieSession: []
+      responses:
+        "200":
+          description: Other sessions revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeOthersEnvelope"
+              example:
+                data:
+                  revokedOthers: true
+        "400":
+          description: Called without a cookie session (`bad_request`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                error:
+                  code: bad_request
+                  message: A browser session is required.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/events/mid-plane:
+    post:
+      operationId: ingestMidPlaneEvent
+      tags: [Events]
+      summary: Ingest a mid-plane ops event
+      description: |
+        Proposed (not built). Platform Architect pushes a CloudEvents-compatible
+        payload. The server returns 202 and dedupes by event `id`. Warn and
+        critical events, failed runs, and contract drift become Rail requests
+        via routing rules. Info events go to the dashboard only.
+
+        Signature: `X-Rail-Signature: t=<unix>,v1=<HMAC-SHA256 hex of '<t>.<raw body>'>`.
+        Clock skew of 5 minutes is allowed.
+
+        Poll fallback (on the mid-plane, not Rail): `GET <mid-plane>/events?after=<cursor>`.
+      x-status: proposed
+      security:
+        - bearerAuth: []
+          railSignature: []
+      parameters:
+        - name: X-Rail-Signature
+          in: header
+          required: true
+          description: "t=<unix>,v1=<HMAC-SHA256 hex of '<t>.<raw body>'>. 5-minute skew allowed."
+          schema:
+            type: string
+            pattern: '^t=\d+,v1=[0-9a-f]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MidPlaneEvent"
+            example:
+              specversion: "1.0"
+              id: 01JBQK7X4R8N2M6P3C9T5V0WYA
+              type: midplane.run.failed
+              source: midplane/orchestrator
+              time: "2026-11-28T21:30:00Z"
+              severity: critical
+              subject: run/abc123
+              data:
+                reason: contract check failed
+      responses:
+        "202":
+          description: Accepted. A previously seen `id` is also acknowledged as 202 (deduped).
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    cookieSession:
+      type: apiKey
+      in: cookie
+      name: rail_session
+      description: HttpOnly session cookie. Sessions do not expire and have no idle timeout. Valid until sign-out or an admin revoke.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Admin-issued automation token (`rail_…`), which acts as the creating admin. Once built, a per-user mobile token from POST /api/auth/mobile-token is also a Bearer secret and is backed by a Session row.
+    railSignature:
+      type: apiKey
+      in: header
+      name: X-Rail-Signature
+      description: "Proposed. t=<unix>,v1=<HMAC-SHA256 hex of '<t>.<raw body>'>. 5-minute skew allowed."
+
+  parameters:
+    RequestId:
+      name: id
+      in: path
+      required: true
+      description: Request cuid, numeric number, or R-number (for example `R-1048` or `1048`).
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: Invalid body or filter (`invalid_body`, `invalid_filter`, `invalid_transition`, `approver_required`, `approval_required`, and similar). Validation failures from Zod include `fields` keyed by the validator path (`title`, `description`, `category`, `priority`, `requesterName`, `requesterEmail`, `dueDate`, `ownerId`, `approverId`, `approvalRequired`, `stage`, `body`, `note`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          examples:
+            invalidCreate:
+              summary: Create request failed validation
+              value:
+                error:
+                  code: invalid_body
+                  message: Invalid request.
+                  fields:
+                    title: Title must be at least 3 characters.
+                    requesterEmail: Enter a valid email.
+            invalidReject:
+              summary: Reject missing note
+              value:
+                error:
+                  code: invalid_body
+                  message: A note is required.
+                  fields:
+                    note: Add a note explaining the return.
+            invalidComment:
+              summary: Empty comment
+              value:
+                error:
+                  code: invalid_body
+                  message: Invalid comment.
+                  fields:
+                    body: Write a comment.
+    Unauthorized:
+      description: Sign in required, or the API token is invalid (`unauthorized`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          example:
+            error:
+              code: unauthorized
+              message: Sign in required.
+    Forbidden:
+      description: The caller cannot perform this action (`forbidden`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFound:
+      description: Request not found (`not_found`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+
+  schemas:
+    Role:
+      type: string
+      enum: [REQUESTER, AGENT, APPROVER, ADMIN]
+    Category:
+      type: string
+      enum: [IT, HR, FINANCE, FACILITIES, OTHER]
+    Priority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH, URGENT]
+    Stage:
+      type: string
+      enum: [NEW, IN_PROGRESS, WAITING_ON_APPROVAL, DONE, REJECTED, CANCELLED]
+    ApprovalStatus:
+      type: string
+      enum: [NOT_REQUIRED, PENDING, APPROVED, RETURNED]
+    ActivityType:
+      type: string
+      enum: [CREATED, COMMENT, STAGE_CHANGE, REASSIGNMENT, APPROVAL, REJECTION, UPDATE]
+    MidPlaneEventType:
+      type: string
+      enum:
+        - midplane.health.changed
+        - midplane.readiness.changed
+        - midplane.run.started
+        - midplane.run.completed
+        - midplane.run.failed
+        - midplane.contract.drift_detected
+        - midplane.contract.drift_resolved
+      x-status: proposed
+    MidPlaneSeverity:
+      type: string
+      enum: [info, warn, critical]
+      x-status: proposed
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+
+    ErrorObject:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+          description: Present on some validation failures.
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorObject"
+      example:
+        error:
+          code: invalid_body
+          message: Invalid request.
+          fields:
+            title: Title must be at least 3 characters.
+            requesterEmail: Enter a valid email.
+
+    Meta:
+      type: object
+      additionalProperties: false
+      required: [page, pageSize, total]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, role, title, active]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: "#/components/schemas/Role"
+        title:
+          type: [string, "null"]
+        active:
+          type: boolean
+
+    Requester:
+      type: object
+      additionalProperties: false
+      required: [name, email]
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+
+    ActivityActor:
+      type: object
+      additionalProperties: false
+      required: [id, name, email]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+
+    Activity:
+      type: object
+      additionalProperties: false
+      required: [id, type, body, createdAt, actor]
+      properties:
+        id:
+          type: string
+        type:
+          $ref: "#/components/schemas/ActivityType"
+        body:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        actor:
+          anyOf:
+            - $ref: "#/components/schemas/ActivityActor"
+            - type: "null"
+
+    Request:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - number
+        - key
+        - title
+        - description
+        - category
+        - priority
+        - stage
+        - requester
+        - dueDate
+        - approvalRequired
+        - approvalStatus
+        - owner
+        - approver
+        - createdAt
+        - updatedAt
+        - lastActivityAt
+        - overdue
+        - stale
+      properties:
+        id:
+          type: string
+        number:
+          type: integer
+        key:
+          type: string
+          description: Display id, for example `R-1048`.
+          pattern: '^R-\d+$'
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: "#/components/schemas/Category"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        stage:
+          $ref: "#/components/schemas/Stage"
+        requester:
+          $ref: "#/components/schemas/Requester"
+        dueDate:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            Canonical response form. Prisma `DateTime?`, serialized with
+            `toISOString()` or `null`. A request of `YYYY-MM-DD` comes back
+            as that date at `23:59:59.999Z` (for example `2026-11-24T23:59:59.999Z`).
+        approvalRequired:
+          type: boolean
+        approvalStatus:
+          $ref: "#/components/schemas/ApprovalStatus"
+        owner:
+          anyOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        approver:
+          anyOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        createdBy:
+          anyOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+          description: Present on create and detail responses; omitted on list and report items.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lastActivityAt:
+          type: string
+          format: date-time
+        overdue:
+          type: boolean
+        stale:
+          type: boolean
+        activities:
+          type: array
+          description: Present on create and detail responses only.
+          items:
+            $ref: "#/components/schemas/Activity"
+
+    RequestDetail:
+      allOf:
+        - $ref: "#/components/schemas/Request"
+        - type: object
+          required: [activities]
+          properties:
+            activities:
+              type: array
+              items:
+                $ref: "#/components/schemas/Activity"
+
+    RequestDetailEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/RequestDetail"
+    RequestListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Request"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    CreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description, category, requesterName, requesterEmail]
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 140
+        description:
+          type: string
+          minLength: 1
+          maxLength: 8000
+        category:
+          $ref: "#/components/schemas/Category"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        requesterName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        requesterEmail:
+          type: string
+          format: email
+          maxLength: 200
+        dueDate:
+          type: [string, "null"]
+          description: |
+            Request accepts `YYYY-MM-DD` or a full ISO-8601 timestamp, or
+            `null` / empty to clear. Prisma stores `DateTime?`. A date-only
+            value is saved as that calendar date at `23:59:59.999Z`. The JSON
+            response is always ISO 8601 date-time from `toISOString()` (for
+            example `2026-11-24T23:59:59.999Z`) or `null`. That date-time
+            form is canonical on the way out.
+        ownerId:
+          type: [string, "null"]
+        approverId:
+          type: [string, "null"]
+        approvalRequired:
+          type: boolean
+
+    UpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 140
+        description:
+          type: string
+          minLength: 1
+          maxLength: 8000
+        category:
+          $ref: "#/components/schemas/Category"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        stage:
+          $ref: "#/components/schemas/Stage"
+        requesterName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        requesterEmail:
+          type: string
+          format: email
+          maxLength: 200
+        dueDate:
+          type: [string, "null"]
+          description: |
+            Request accepts `YYYY-MM-DD` or a full ISO-8601 timestamp, or
+            `null` / empty to clear. Prisma stores `DateTime?`. A date-only
+            value is saved as that calendar date at `23:59:59.999Z`. The JSON
+            response is always ISO 8601 date-time from `toISOString()` (for
+            example `2026-11-24T23:59:59.999Z`) or `null`. That date-time
+            form is canonical on the way out.
+        ownerId:
+          type: [string, "null"]
+        approverId:
+          type: [string, "null"]
+        approvalRequired:
+          type: boolean
+
+    CommentBody:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 5000
+
+    ApprovalBody:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+          maxLength: 5000
+
+    ReturnBody:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 5000
+
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, userId, createdAt, lastSeenAt, revokedAt, expiresAt, idleTimeout, userAgent, ip, current]
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        user:
+          $ref: "#/components/schemas/User"
+        createdAt:
+          type: string
+          format: date-time
+        lastSeenAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+        expiresAt:
+          type: "null"
+          description: Always null. Sessions do not expire.
+        idleTimeout:
+          type: "null"
+          description: Always null. There is no idle timeout.
+        userAgent:
+          type: [string, "null"]
+        ip:
+          type: [string, "null"]
+        current:
+          type: boolean
+
+    MeData:
+      type: object
+      additionalProperties: false
+      required: [user, session]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        session:
+          $ref: "#/components/schemas/Session"
+    MeEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/MeData"
+
+    OverviewCounts:
+      type: object
+      additionalProperties: false
+      required: [open, overdue, waiting, doneThisWeek, byStage]
+      properties:
+        open:
+          type: integer
+        overdue:
+          type: integer
+        waiting:
+          type: integer
+        doneThisWeek:
+          type: integer
+        byStage:
+          type: object
+          additionalProperties: false
+          required: [NEW, IN_PROGRESS, WAITING_ON_APPROVAL, DONE, REJECTED, CANCELLED]
+          properties:
+            NEW: { type: integer }
+            IN_PROGRESS: { type: integer }
+            WAITING_ON_APPROVAL: { type: integer }
+            DONE: { type: integer }
+            REJECTED: { type: integer }
+            CANCELLED: { type: integer }
+    OwnerOpenCount:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, open]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        open:
+          type: integer
+    OverviewData:
+      type: object
+      additionalProperties: false
+      required: [staleDays, counts, byOwner, unassigned, byCategory, overdue, stale]
+      properties:
+        staleDays:
+          type: integer
+        counts:
+          $ref: "#/components/schemas/OverviewCounts"
+        byOwner:
+          type: array
+          items:
+            $ref: "#/components/schemas/OwnerOpenCount"
+        unassigned:
+          type: integer
+        byCategory:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Open counts keyed by category. Categories with no open work may be omitted.
+        overdue:
+          type: array
+          description: All open overdue requests, ordered by `dueDate` ascending. Not capped.
+          items:
+            $ref: "#/components/schemas/Request"
+        stale:
+          type: array
+          description: All open stale requests, ordered by `lastActivityAt` ascending. Not capped.
+          items:
+            $ref: "#/components/schemas/Request"
+    OverviewEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/OverviewData"
+
+    DeskData:
+      type: object
+      additionalProperties: false
+      required: [ownedCount, approvalCount, openedCount, owned, approvals, opened]
+      properties:
+        ownedCount:
+          type: integer
+        approvalCount:
+          type: integer
+        openedCount:
+          type: integer
+        owned:
+          type: array
+          items:
+            $ref: "#/components/schemas/Request"
+        approvals:
+          type: array
+          items:
+            $ref: "#/components/schemas/Request"
+        opened:
+          type: array
+          items:
+            $ref: "#/components/schemas/Request"
+    DeskEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/DeskData"
+
+    MagicLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+    MagicLinkData:
+      type: object
+      additionalProperties: false
+      required: [delivered, devLink, message]
+      properties:
+        delivered:
+          type: string
+          enum: [email, local, none]
+        devLink:
+          type: [string, "null"]
+          description: Present only in development when mail is not configured. Always `null` in production.
+        message:
+          type: string
+    MagicLinkEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/MagicLinkData"
+    SignedOutEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [signedOut]
+          properties:
+            signedOut:
+              type: boolean
+    SessionListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+    RevokedEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [revoked]
+          properties:
+            revoked:
+              type: boolean
+    RevokeOthersEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [revokedOthers]
+          properties:
+            revokedOthers:
+              type: boolean
+
+    MobileTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [email, code, device_name]
+      x-status: proposed
+      properties:
+        email:
+          type: string
+          format: email
+          description: Same field name as `redeemSignInCode`.
+        code:
+          type: string
+          pattern: '^\d{6}$'
+          description: Same field name as `redeemSignInCode`. 6-digit sign-in code.
+        device_name:
+          type: string
+          minLength: 1
+          description: Stored on the session the way `userAgent` is today.
+    MobileTokenData:
+      type: object
+      additionalProperties: false
+      required: [token, tokenId, user]
+      x-status: proposed
+      properties:
+        token:
+          type: string
+          description: Long-lived per-user bearer secret, returned once. Same name as `redeemSignInCode`.
+        tokenId:
+          type: string
+          description: Session id of the device session. Pass this to `DELETE /api/sessions/{id}` to revoke the device.
+        user:
+          $ref: "#/components/schemas/User"
+    MobileTokenEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      x-status: proposed
+      properties:
+        data:
+          $ref: "#/components/schemas/MobileTokenData"
+
+    MidPlaneEvent:
+      type: object
+      additionalProperties: false
+      required: [specversion, id, type, source, time, severity, subject, data]
+      x-status: proposed
+      properties:
+        specversion:
+          type: string
+          description: CloudEvents spec version, for example `1.0`.
+        id:
+          type: string
+          description: ULID. Used as the dedupe key.
+        type:
+          $ref: "#/components/schemas/MidPlaneEventType"
+        source:
+          type: string
+          pattern: '^midplane/.+'
+          description: CloudEvents source, `midplane/<service>`.
+        time:
+          type: string
+          format: date-time
+        severity:
+          $ref: "#/components/schemas/MidPlaneSeverity"
+        subject:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
