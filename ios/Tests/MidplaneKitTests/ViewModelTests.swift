@@ -137,13 +137,15 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(payload.taskType, "schema_agent")
 
         let page = Components.Schemas.AgentPage(
-            data: [.init(name: "schema-keeper", title: "Schema Keeper", status: "standby")],
+            data: [.init(id: "agt-schema-keeper", name: "schema-keeper", title: "Schema Keeper", kind: "clearance", status: "standby")],
             nextCursor: nil,
             limit: 1
         )
         let agents = AgentsReducer.apply(.empty, page: page, appending: false)
+        XCTAssertEqual(agents.rows.map(\.id), ["agt-schema-keeper"])
         XCTAssertEqual(agents.rows.map(\.name), ["schema-keeper"])
         XCTAssertEqual(agents.rows.map(\.title), ["Schema Keeper"])
+        XCTAssertEqual(agents.rows.map(\.kind), ["clearance"])
         XCTAssertEqual(agents.rows.map(\.status), ["standby"])
     }
 
@@ -162,13 +164,13 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(state.rows[4].title, "Money Desk")
         let third = try await client.listAgents(limit: 4, cursor: state.nextCursor)
         state = AgentsReducer.apply(state, page: third, appending: true)
-        XCTAssertEqual(state.rows.count, 10)
+        XCTAssertEqual(state.rows.count, 11)
         XCTAssertNil(state.nextCursor)
         XCTAssertFalse(state.isLoading)
 
         let invalid = GatewayFailure(statusCode: 400, code: "invalid_cursor", message: "The cursor is not valid.", requestID: "req_page")
         let failed = AgentsReducer.failed(state, invalid)
-        XCTAssertEqual(failed.rows.count, 10)
+        XCTAssertEqual(failed.rows.count, 11)
         XCTAssertEqual(failed.failure?.requestID, "req_page")
     }
 
