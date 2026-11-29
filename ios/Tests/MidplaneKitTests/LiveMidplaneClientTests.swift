@@ -30,7 +30,7 @@ final class LiveMidplaneClientTests: XCTestCase {
         let health = try await client.healthz()
         XCTAssertEqual(health.status, .ok)
         let created = try await client.createRun(
-            .init(taskType: .codeReview, input: .init(diff: "+print(\"ok\")\n"), clientRef: "draft-1")
+            .init(taskType: "code_review", input: .init(diff: "+print(\"ok\")\n"), clientRef: "draft-1")
         )
         XCTAssertEqual(created.runId, "run-1")
         XCTAssertEqual(created.status, .queued)
@@ -73,7 +73,7 @@ final class LiveMidplaneClientTests: XCTestCase {
         XCTAssertTrue(plain.details.isEmpty)
 
         do {
-            _ = try await client.createRun(.init(taskType: .codeReview, input: .init(diff: "+x\n")))
+            _ = try await client.createRun(.init(taskType: "code_review", input: .init(diff: "+x\n")))
             XCTFail("expected validation")
         } catch let failure as GatewayFailure {
             XCTAssertEqual(failure.statusCode, 422)
