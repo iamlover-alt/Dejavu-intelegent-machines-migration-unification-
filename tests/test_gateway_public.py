@@ -62,10 +62,21 @@ def test_app_shell_is_public(tmp_path):
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
     assert "Sign in" in page.text
-    assert "HttpOnly" in page.text
+    assert page.headers.get("content-security-policy", "").startswith("default-src 'none'")
+    assert "unsafe-inline" not in page.headers.get("content-security-policy", "")
+    assert '/app/static/app.js' in page.text
+    assert '<script>' not in page.text
+    script = client.get("/app/static/app.js")
+    assert script.status_code == 200
+    source = script.text
+    assert "credentials" in source and "same-origin" in source
+    assert "sessionStorage" in source
+    assert "Authorization" in source and "Bearer" in source
+    assert "skipAuthRedirect" in source
+    assert "Sign-in did not stick" in source
+    
 
-
-def test_session_cookie_is_httponly_secure_and_samesite_strict(tmp_path):
+def test_session_cookie_is_httponly_secure_and_samesite_lax(tmp_path):
     app = _app(tmp_path)
     client = _client(app)
     token = _mint(app)
@@ -82,7 +93,7 @@ def test_session_cookie_is_httponly_secure_and_samesite_strict(tmp_path):
     # http.cookiejar lower-cases flag names; Secure and HttpOnly are flags.
     assert cookie.secure is True
     morsel = created.headers.get("set-cookie", "")
-    assert "samesite=strict" in morsel.lower()
+    assert "samesite=lax" in morsel.lower()
     assert "httponly" in morsel.lower()
     assert "secure" in morsel.lower()
     assert "path=/" in morsel.lower()
@@ -142,3 +153,35 @@ def test_boot_installs_ops_and_user_tokens_from_env(tmp_path, monkeypatch):
     assert ops.status_code == 200
     assert user.status_code == 200
     assert wrong.status_code == 401
+
+def test_app_sets_strict_csp_without_unsafe_inline(tmp_path):
+    app = _app(tmp_path)
+    client = _client(app)
+    page = client.get("/app")
+    csp = page.headers["content-security-policy"]
+    assert "default-src 'none'" in csp
+    assert "script-src 'self'" in csp
+    assert "style-src 'self'" in csp
+    assert "connect-src 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "unsafe-inline" not in csp
+    assert "unsafe-eval" not in csp
+    assert page.headers.get("cache-control") == "no-store"
+    css = client.get("/app/static/app.css")
+    js = client.get("/app/static/app.js")
+    assert css.status_code == 200
+    assert js.status_code == 200
+    assert "content-security-policy" in css.headers
+
+
+def test_health_is_public_but_agents_are_not(tmp_path):
+    """A missing cookie still makes health look fine, which is why the iOS
+    dashboard could show Gateway is up next to 401s for agents and episodes.
+    """
+    app = _app(tmp_path)
+    client = _client(app)
+    assert client.get("/v1/health").status_code == 200
+    assert client.get("/v1/health").json()["status"] == "ok"
+    assert client.get("/v1/agents").status_code == 401
+    assert client.get("/v1/episodes").status_code == 401
+

@@ -41,7 +41,7 @@ On a shared or hosted process, start the public wrapper so `/docs`, `/redoc`, an
 python -m midplane.gateway.public
 ```
 
-Sign in at `/app` by pasting a bearer token. The server stores it in an HttpOnly, Secure (on HTTPS), SameSite=Strict cookie. It is not written to sessionStorage. `render.yaml` describes a free Render web service; SQLite on the instance is ephemeral and resets when the service sleeps or is redeployed.
+Sign in at `/app` by pasting a bearer token. The server prefers an HttpOnly, Secure (on HTTPS), SameSite=Lax cookie. If the browser (including an iOS in-app webview) does not send that cookie back, the page keeps the token in this tab only (`sessionStorage`) and sends `Authorization: Bearer`. That fallback is readable by XSS, so `/app` is served with a strict Content-Security-Policy and no inline script or style. A 401 from a dashboard API call returns to the sign-in form. `render.yaml` describes a free Render web service; SQLite on the instance is ephemeral and resets when the service sleeps or is redeployed.
 
 Export scored episodes for training (SQLite by default, or `DATABASE_URL`):
 
