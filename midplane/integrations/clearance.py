@@ -7,33 +7,30 @@ mid-plane can reject unknown desks. They are not the workflow templates.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Mapping, Protocol
 
 from midplane.ids import new_ulid, sha256_text
 from midplane.integrations.approvals import ApprovalDisabled, ApprovalQueue
 from midplane.store import episode_timestamp
 
-# Proposed gate. Clearance does not return an effect. These desks are gated
-# because catalog/agents.json at 2275b53 describes a deploy, a public post,
-# a published deck, or a paid external call. Clearance should confirm the set.
-GATED_DESKS = {
+# Desk defaults for what a step does. The gate follows the action, not the desk.
+# A step can override the default. Spend is not a desk list: it is any step that
+# calls a vendor API or uses credits. Which vendors charge is still an open question.
+DESK_ACTION_DEFAULTS = {
     "replit": "deploy",
     "bolt": "deploy",
+    "v0": "deploy",
     "opus": "post",
     "gamma": "publish",
-    "eleven": "spend",
-    "runway": "spend",
-    "suno": "spend",
-    "magnific": "spend",
-    "removebg": "spend",
-    "did": "spend",
-    "kling": "spend",
-    "sadtalker": "spend",
 }
+CONSENT_DESKS = frozenset({"deepswap", "eleven", "did", "cleanup", "otter"})
+_ACTIONS = ("deploy", "post", "publish", "spend")
 
 # Proposed Clearance-owned states. Not built in that repo. Documented only.
+# skipped is a held or rejected step. The product default for consent is TBD.
 PROPOSED_STATES = (
     "queued",
     "running",
@@ -41,6 +38,7 @@ PROPOSED_STATES = (
     "awaiting_approval",
     "completed",
     "failed",
+    "skipped",
 )
 
 
@@ -107,11 +105,18 @@ class ClearanceTransport(Protocol):
 
 
 class UnavailableClearanceTransport:
-    """Slot for a Clearance HTTP or CLI entrypoint. It does not shell out."""
+    """Slot for a Clearance entrypoint. It does not shell out.
+
+    Clearance's intended order is a CLI that reads ClearanceRun JSON and writes
+    events to stdout, then HTTP. Both are TBD. Gates do not fire until a
+    transport actually executes steps.
+    """
 
     def submit(self, request: ClearanceRun) -> str:
         raise ClearanceTransportUnavailable(
-            "Clearance has no HTTP or CLI entrypoint. The transport is TBD and owned by Clearance."
+            "Clearance transport is TBD and owned by Clearance. "
+            "Intended order: a CLI that reads ClearanceRun JSON and writes events to stdout, then HTTP. "
+            "Gates do not fire until that transport executes steps."
         )
 
 
@@ -143,6 +148,97 @@ class FakeClearanceAdapter:
 def known_agent_ids() -> frozenset[str]:
     payload = json.loads(Path(__file__).with_name("clearance_ids.json").read_text(encoding="utf-8"))
     return frozenset(str(item) for item in payload["ids"])
+
+
+@dataclass(frozen=True)
+class ConsentRecord:
+    """Recorded consent for a face, voice, or recording. The digest binds it to one step."""
+
+    subject: str
+    scope: str
+    recorded_by: str
+    recorded_at: str
+    digest: str
+
+    def complete(self) -> bool:
+        return all(
+            str(getattr(self, name) or "").strip()
+            for name in ("subject", "scope", "recorded_by", "recorded_at", "digest")
+        )
+
+
+def consent_mode_from_env(env: Mapping[str, str] | None = None) -> str:
+    """Fail-safe is block. The product choice of block versus warn is TBD pending William."""
+
+    source = os.environ if env is None else env
+    raw = source.get("CLEARANCE_CONSENT_MODE", "block").strip().lower()
+    if raw not in {"block", "warn"}:
+        return "block"
+    return raw
+
+
+def classify_step(
+    agent_id: str,
+    *,
+    action: str | None = None,
+    public_share: bool = False,
+    calls_vendor_api: bool = False,
+    uses_credits: bool = False,
+) -> dict:
+    """Classify what this step does. Desk defaults apply only when the step does not say."""
+
+    actions: list[str] = []
+    reasons: list[str] = []
+    declared = (action or "").strip().lower()
+    if declared in _ACTIONS:
+        actions.append(declared)
+        reasons.append("step action")
+    elif agent_id == "notion":
+        if public_share:
+            actions.append("publish")
+            reasons.append("notion page is shared publicly")
+    else:
+        default = DESK_ACTION_DEFAULTS.get(agent_id)
+        if default:
+            actions.append(default)
+            reasons.append(f"desk default for {agent_id}")
+    if (calls_vendor_api or uses_credits) and "spend" not in actions:
+        actions.append("spend")
+        reasons.append("calls a vendor API or uses credits")
+    needs_consent = agent_id in CONSENT_DESKS
+    if needs_consent:
+        reasons.append("touches a face, voice, or recording")
+    return {
+        "agent_id": agent_id,
+        "actions": actions,
+        "needs_consent": needs_consent,
+        "reasons": reasons,
+    }
+
+
+def proposed_state_for_decision(decision: str) -> str:
+    """A rejected step is skipped. Clearance still owns the state machine."""
+
+    if decision == "reject":
+        return "skipped"
+    if decision == "approve":
+        return "step_completed"
+    raise ValueError("decision must be approve or reject")
+
+
+def _consent_for(consents: tuple[ConsentRecord, ...], digest: str) -> ConsentRecord | None:
+    for record in consents:
+        if record.complete() and record.digest == digest:
+            return record
+    return None
+
+
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
 
 
 def parse_clearance_run(brief: str | None, agent_ids: list[str] | tuple[str, ...] | None, commit: str | None = None) -> ClearanceRun:
@@ -183,37 +279,71 @@ def perform_clearance(
             error=str(exc),
             outcome="error",
         )
+    executes = _as_bool(task.get("transport_executes"))
+    mode = str(task.get("consent_mode") or consent_mode_from_env()).strip().lower()
+    if mode not in {"block", "warn"}:
+        mode = "block"
+    consents = tuple(_consent_record(item) for item in (task.get("consents") or ()))
     events: list[dict] = []
     recorded: list[dict] = []
     approval_ids: list[str] = []
-    gated = False
+    awaiting = False
+    held = False
     for step in result.steps:
         step_id = new_ulid()
         digest = sha256_text(step.handoff)
-        kind = GATED_DESKS.get(step.agent_id)
+        flags = dict((task.get("step_actions") or {}).get(step.agent_id) or {})
+        classification = classify_step(
+            step.agent_id,
+            action=flags.get("action"),
+            public_share=_as_bool(flags.get("public_share")),
+            calls_vendor_api=_as_bool(flags.get("calls_vendor_api")),
+            uses_credits=_as_bool(flags.get("uses_credits")),
+        )
+        step_state = "recorded"
         approval_id = None
-        if kind:
-            gated = True
-            payload = {"agent_id": step.agent_id, "step_id": step_id, "handoff_digest": digest, "kind": kind}
-            try:
-                if approvals is None or not approvals_enabled:
-                    raise ApprovalDisabled(
-                        "MIDPLANE_APPROVALS is off. The step was not approved and was not executed."
+        warning = None
+        if not executes:
+            step_state = "recorded"
+        elif held:
+            step_state = "skipped"
+        else:
+            step_state = "step_completed"
+            if classification["needs_consent"] and _consent_for(consents, digest) is None:
+                if mode == "block":
+                    step_state = "skipped"
+                    held = True
+                else:
+                    warning = "consent was not recorded; CLEARANCE_CONSENT_MODE=warn does not hold the step"
+            if step_state != "skipped" and classification["actions"]:
+                kind = classification["actions"][0]
+                payload = {
+                    "agent_id": step.agent_id,
+                    "step_id": step_id,
+                    "handoff_digest": digest,
+                    "actions": list(classification["actions"]),
+                }
+                try:
+                    if approvals is None or not approvals_enabled:
+                        raise ApprovalDisabled(
+                            "MIDPLANE_APPROVALS is off. The step was not approved and was not executed."
+                        )
+                    created = approvals.create(
+                        kind=kind,
+                        requester=step.agent_id,
+                        summary=step.title,
+                        payload=payload,
+                        client_id=client_id,
+                        run_id=run_id,
+                        episode_id=run_id,
+                        trace_id=step_id,
                     )
-                created = approvals.create(
-                    kind=kind,
-                    requester=step.agent_id,
-                    summary=step.title,
-                    payload=payload,
-                    client_id=client_id,
-                    run_id=run_id,
-                    episode_id=run_id,
-                    trace_id=step_id,
-                )
-            except ApprovalDisabled as exc:
-                return _failed(events, recorded, str(exc))
-            approval_id = created["id"]
-            approval_ids.append(approval_id)
+                except ApprovalDisabled as exc:
+                    return _failed(events, recorded, str(exc))
+                approval_id = created["id"]
+                approval_ids.append(approval_id)
+                awaiting = True
+                step_state = "awaiting_approval"
         events.append(
             {
                 "node": "clearance",
@@ -223,7 +353,8 @@ def perform_clearance(
                 "handoff_digest": digest,
                 "step_id": step_id,
                 "trace_id": step_id,
-                "outcome": "recorded",
+                "outcome": step_state,
+                "proposed_state": step_state if executes else "recorded",
                 "at": episode_timestamp(),
             }
         )
@@ -233,21 +364,50 @@ def perform_clearance(
                 "title": step.title,
                 "handoff_digest": digest,
                 "step_id": step_id,
-                "gated_kind": kind,
+                "actions": list(classification["actions"]),
+                "needs_consent": classification["needs_consent"],
+                "classification_reasons": list(classification["reasons"]),
+                "proposed_state": step_state if executes else "recorded",
                 "approval_id": approval_id,
+                "consent_warning": warning,
             }
         )
-    proposed = "awaiting_approval" if gated else "completed"
+    if not executes:
+        proposed = "completed"
+    elif held:
+        proposed = "skipped"
+    elif awaiting:
+        proposed = "awaiting_approval"
+    else:
+        proposed = "completed"
     output = {
         "proposed_state": proposed,
         "state_owner": "clearance",
         "states_built": False,
+        "states": list(PROPOSED_STATES),
+        "gates_applied": executes,
+        "consent_mode": mode,
+        "consent_mode_default": "block",
+        "consent_mode_decision": "tbd",
         "steps": recorded,
         "files": [{"path": item.path, "content_digest": sha256_text(item.content)} for item in result.files],
         "transport": "tbd",
+        "transport_order": ["cli-stdout", "http"],
         "approval_ids": approval_ids,
     }
     return ClearanceExecution(output=output, step_events=tuple(events), error=None, outcome="success")
+
+
+def _consent_record(item: ConsentRecord | Mapping) -> ConsentRecord:
+    if isinstance(item, ConsentRecord):
+        return item
+    return ConsentRecord(
+        subject=str(item.get("subject") or ""),
+        scope=str(item.get("scope") or ""),
+        recorded_by=str(item.get("recorded_by") or ""),
+        recorded_at=str(item.get("recorded_at") or ""),
+        digest=str(item.get("digest") or ""),
+    )
 
 
 def _failed(events: list[dict], recorded: list[dict], message: str) -> ClearanceExecution:

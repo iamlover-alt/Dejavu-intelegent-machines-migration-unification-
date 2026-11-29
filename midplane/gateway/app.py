@@ -734,7 +734,7 @@ def create_app(
                                 "at": at,
                             },
                         )
-                        if output.get("proposed_state") != "awaiting_approval":
+                        if output.get("proposed_state") not in {"awaiting_approval", "skipped"}:
                             _emit(
                                 "midplane.run.completed",
                                 "info",

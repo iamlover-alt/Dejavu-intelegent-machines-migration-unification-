@@ -15,19 +15,20 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 
 ## Stubbed
 
-- `FakeClearanceAdapter` returns titled steps and in-memory files. It does not run Clearance's desks.
-- `UnavailableClearanceTransport` is the empty slot for a Clearance HTTP or CLI entrypoint.
+- `FakeClearanceAdapter` returns titled steps and in-memory files. It does not run Clearance's desks. Action gates and the consent hold stay off until `transport_executes` is set.
+- `UnavailableClearanceTransport` is the empty slot. Clearance's intended order is a CLI that reads ClearanceRun JSON and writes events to stdout, then HTTP.
 - `FakeNodeOSField` returns numeric signals. It is not the `dejavu` simulator and not `synthetic-brain-os`.
 - `FakeOwnerVerifier` accepts one test credential. Device-bound auth is a TODO on `ApprovalVerifier`.
 - Rail's urllib transport exists and is unused in CI. The ingest URL is documented, not configured.
-- Clearance run states are names in the episode output (`proposed_state`). Clearance has not built them.
-- The gated-desk map (`replit`, `bolt`, `opus`, `gamma`, and the paid desks) is mid-plane policy, not a Clearance effect field.
+- Clearance's seven run states (`queued`, `running`, `step_completed`, `awaiting_approval`, `completed`, `failed`, `skipped`) are names in the episode output. Clearance has not built them.
+- Desk defaults classify deploy, post, and publish. Spend is any step that calls a vendor API or uses credits. Which vendors charge is an open question.
+- `CLEARANCE_CONSENT_MODE` defaults to `block` as a fail-safe. Whether block or warn is the product behavior is TBD pending William.
 
 ## Blocked
 
 - The open stack is unmerged: [#2](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/2) → [#3](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/3) → [#7](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/7) → [#8](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/8) / [#9](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/9) → [#11](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/11). This branch sits on #11.
 - No Fly.io account is used from this repo, and no Apple Developer team is attached. `fly.toml` is config only. See [gateway hosting](../api/gateway-v0.md#what-william-needs-before-a-hosted-deploy).
-- Rail ingest `POST /api/events/mid-plane` is not in `william-peterson/ops-hub`. Health there returns `{ok: true}`, not a `{data}` envelope.
+- Rail ingest `POST /api/events/mid-plane` is not in `william-peterson/ops-hub`. `GET /api/health` stays `{ok}` with 200 or 503 on purpose. Every other Rail endpoint uses `{data}` or `{error}`.
 - Clearance has no HTTP or CLI entrypoint, no run states, and no events.
 - `synthetic-brain-os` has no implementation. `dejavu`'s NodeOS engine has no request API.
 - The iOS approve tap is proposed only. It needs William's direct confirmation. An agent cannot relay that approval.
@@ -35,7 +36,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 ## Next
 
 1. Merge the stack in order. Do not deploy from this change.
-2. Clearance confirms the gated desks and, when it wants to, adds the entrypoint behind `ClearanceTransport`.
-3. Rail adds the ingest route and says whether success bodies stay raw JSON or gain a `{data}` wrapper. Then set `MIDPLANE_RAIL_EVENTS_URL`, the bearer token, and the signing secret outside the repo.
+2. Clearance ships the CLI, then HTTP, behind `ClearanceTransport`. Until that transport executes steps, the action and consent gates stay idle. William decides whether `CLEARANCE_CONSENT_MODE` stays `block`.
+3. Rail adds the ingest route. This side will post every event. Then set `MIDPLANE_RAIL_EVENTS_URL`, the bearer token, and the signing secret outside the repo.
 4. NodeOS exposes an advisory call that returns the signal fields and nothing else. Keep `MIDPLANE_NODEOS` off until that exists.
 5. Replace `FakeOwnerVerifier` with device-bound owner auth. Until William confirms the approve tap, leave `MIDPLANE_APPROVALS` off in any shared environment.

@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from midplane.gateway.app import create_app
+from midplane.gateway.keys import mint_key
 from midplane.ops.health import run_self_test
 from midplane.store import SqliteEpisodeStore
 
@@ -36,6 +37,28 @@ def test_liveness_and_readiness_need_no_key(tmp_path):
         assert body["trace_fields"] == ["node", "event", "outcome", "latency_ms", "at"]
         assert body["rail_emitter_enabled"] is False
         assert graph.json()["routes"]
+    finally:
+        app.state.gateway.close()
+        app.state.episodes.close()
+        app.state.retrieval.close()
+        app.state.ops.close()
+        app.state.approvals.close()
+
+
+def test_health_and_readiness_events_emit_only_on_transition(tmp_path):
+    database = f"sqlite:///{tmp_path / 'gateway.sqlite'}"
+    app = create_app(database_url=database, pepper=PEPPER)
+    client = TestClient(app)
+    token, _record = mint_key(app.state.gateway, "ios-dev", PEPPER)
+    try:
+        for _ in range(3):
+            assert client.get("/v1/health").status_code == 200
+            assert client.get("/v1/ready").status_code == 200
+        response = client.get("/v1/events", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+        types = [item["type"] for item in response.json()["data"]]
+        assert types.count("midplane.health.changed") == 1
+        assert types.count("midplane.readiness.changed") == 1
     finally:
         app.state.gateway.close()
         app.state.episodes.close()

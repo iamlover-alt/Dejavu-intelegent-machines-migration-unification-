@@ -5,13 +5,18 @@ import json
 from midplane.graph import run_review
 from midplane.integrations.approvals import ApprovalQueue
 from midplane.integrations.clearance import (
+    PROPOSED_STATES,
     ClearanceRun,
     ClearanceTransportUnavailable,
     ClearanceValidation,
+    ConsentRecord,
     FakeClearanceAdapter,
     UnavailableClearanceTransport,
+    classify_step,
+    consent_mode_from_env,
     parse_clearance_run,
     perform_clearance,
+    proposed_state_for_decision,
 )
 from midplane.integrations.nodeos import FakeNodeOSField
 from midplane.models import FakeModelProvider
@@ -81,10 +86,19 @@ def test_gated_clearance_step_opens_an_approval_and_stays_off_without_the_flag(t
     url = f"sqlite:///{tmp_path / 'ops.sqlite'}"
     ops = OpsOutbox(url)
     queue = ApprovalQueue(url, enabled=True, ops=ops)
-    store = SqliteEpisodeStore(str(tmp_path / "episodes.sqlite"))
     try:
+        idle = perform_clearance(
+            {"brief": "Ship it", "agent_ids": ["perplexity", "replit"]},
+            run_id="run-idle",
+            adapter=FakeClearanceAdapter(),
+            approvals=queue,
+            approvals_enabled=True,
+            client_id="ios-dev",
+        )
+        assert idle.output["gates_applied"] is False
+        assert idle.output["approval_ids"] == []
         blocked = perform_clearance(
-            {"brief": "Ship it", "agent_ids": ["perplexity", "replit"], "client_id": "ios-dev"},
+            {"brief": "Ship it", "agent_ids": ["perplexity", "replit"], "transport_executes": True},
             run_id="run-blocked",
             adapter=FakeClearanceAdapter(),
             approvals=queue,
@@ -93,31 +107,19 @@ def test_gated_clearance_step_opens_an_approval_and_stays_off_without_the_flag(t
         )
         assert blocked.outcome == "error"
         assert "MIDPLANE_APPROVALS" in blocked.error
-        opened = run_review(
-            "",
-            role="clearance",
+        opened = perform_clearance(
+            {"brief": "Ship it", "agent_ids": ["perplexity", "replit"], "transport_executes": True},
             run_id="run-gated",
-            store=store,
-            provider=FakeModelProvider(),
+            adapter=FakeClearanceAdapter(),
             approvals=queue,
             approvals_enabled=True,
-            task={
-                "role": "clearance",
-                "brief": "Ship it",
-                "agent_ids": ["perplexity", "replit"],
-                "client_id": "ios-dev",
-                "instructions": "Ship it",
-                "repo": "local",
-                "diff": "",
-            },
+            client_id="ios-dev",
         )
     finally:
-        store.close()
         queue.close()
         ops.close()
-    assert opened.episode.outputs["proposed_state"] == "awaiting_approval"
-    approval_id = opened.episode.outputs["approval_ids"][0]
-    # Re-open to read. The queue was closed. Use a new handle on the same file.
+    assert opened.output["proposed_state"] == "awaiting_approval"
+    approval_id = opened.output["approval_ids"][0]
     again = ApprovalQueue(url, enabled=True)
     try:
         record = again.get(approval_id, "ios-dev")
@@ -126,7 +128,7 @@ def test_gated_clearance_step_opens_an_approval_and_stays_off_without_the_flag(t
     assert record["kind"] == "deploy"
     assert record["run_id"] == "run-gated"
     assert record["trace_id"]
-    assert "fake handoff" not in json.dumps(opened.episode.trace)
+    assert "fake handoff" not in json.dumps(opened.output)
 
 
 def test_clearance_transport_is_unconfigured():
@@ -134,8 +136,104 @@ def test_clearance_transport_is_unconfigured():
         UnavailableClearanceTransport().submit(ClearanceRun(brief="x", agent_ids=("perplexity",)))
     except ClearanceTransportUnavailable as exc:
         assert "TBD" in str(exc)
+        assert "stdout" in str(exc)
     else:
         raise AssertionError("transport ran")
+
+
+def test_step_classification_follows_the_action():
+    assert classify_step("v0")["actions"] == ["deploy"]
+    assert classify_step("bolt")["actions"] == ["deploy"]
+    assert classify_step("replit")["actions"] == ["deploy"]
+    assert classify_step("opus")["actions"] == ["post"]
+    assert classify_step("gamma")["actions"] == ["publish"]
+    assert classify_step("notion")["actions"] == []
+    assert classify_step("notion", public_share=True)["actions"] == ["publish"]
+    assert classify_step("perplexity")["actions"] == []
+    spent = classify_step("perplexity", calls_vendor_api=True)
+    assert spent["actions"] == ["spend"]
+    assert classify_step("claude", uses_credits=True)["actions"] == ["spend"]
+    assert classify_step("deepswap")["needs_consent"] is True
+    assert classify_step("eleven")["needs_consent"] is True
+    assert classify_step("did")["needs_consent"] is True
+    assert classify_step("cleanup")["needs_consent"] is True
+    assert classify_step("otter")["needs_consent"] is True
+    assert classify_step("perplexity")["needs_consent"] is False
+    explicit = classify_step("perplexity", action="post")
+    assert explicit["actions"] == ["post"]
+    assert explicit["reasons"] == ["step action"]
+
+
+def test_consent_block_skips_and_warn_does_not(tmp_path):
+    assert consent_mode_from_env({}) == "block"
+    assert consent_mode_from_env({"CLEARANCE_CONSENT_MODE": "warn"}) == "warn"
+    assert consent_mode_from_env({"CLEARANCE_CONSENT_MODE": "nope"}) == "block"
+    assert proposed_state_for_decision("reject") == "skipped"
+    assert "skipped" in PROPOSED_STATES
+    assert len(PROPOSED_STATES) == 7
+    url = f"sqlite:///{tmp_path / 'ops.sqlite'}"
+    queue = ApprovalQueue(url, enabled=True)
+    try:
+        blocked = perform_clearance(
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter", "claude"],
+                "transport_executes": True,
+                "consent_mode": "block",
+            },
+            run_id="run-consent-block",
+            adapter=FakeClearanceAdapter(),
+            approvals=queue,
+            approvals_enabled=True,
+            client_id="ios-dev",
+        )
+        warned = perform_clearance(
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter"],
+                "transport_executes": True,
+                "consent_mode": "warn",
+            },
+            run_id="run-consent-warn",
+            adapter=FakeClearanceAdapter(),
+            approvals=queue,
+            approvals_enabled=True,
+            client_id="ios-dev",
+        )
+        digest = blocked.output["steps"][0]["handoff_digest"]
+        allowed = perform_clearance(
+            {
+                "brief": "Read this aloud",
+                "agent_ids": ["otter"],
+                "transport_executes": True,
+                "consent_mode": "block",
+                "consents": [
+                    ConsentRecord(
+                        subject="the speaker",
+                        scope="otter transcript of this brief",
+                        recorded_by="owner-1",
+                        recorded_at="2026-11-29T00:00:00.000000Z",
+                        digest=digest,
+                    )
+                ],
+            },
+            run_id="run-consent-ok",
+            adapter=FakeClearanceAdapter(),
+            approvals=queue,
+            approvals_enabled=True,
+            client_id="ios-dev",
+        )
+    finally:
+        queue.close()
+    assert blocked.output["proposed_state"] == "skipped"
+    assert [step["proposed_state"] for step in blocked.output["steps"]] == ["skipped", "skipped"]
+    assert blocked.output["approval_ids"] == []
+    assert warned.output["steps"][0]["proposed_state"] != "skipped"
+    assert "warn" in warned.output["steps"][0]["consent_warning"]
+    assert warned.output["proposed_state"] == "completed"
+    assert allowed.output["proposed_state"] == "completed"
+    assert allowed.output["steps"][0]["consent_warning"] is None
+    assert allowed.output["consent_mode_decision"] == "tbd"
 
 
 def test_nodeos_prior_is_off_by_default_and_advisory_only(tmp_path):
