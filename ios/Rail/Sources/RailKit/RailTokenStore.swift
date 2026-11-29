@@ -1,30 +1,42 @@
 import Foundation
 
-/// Stores the Rail bearer token outside the repository. Rail does not share the mid-plane key.
+/// A per-user mobile credential. `tokenId` is the session id from `POST /api/auth/mobile-token`.
+/// A bare admin automation token is not a credential and is not stored.
+public struct RailDeviceCredential: Codable, Equatable, Sendable {
+    public var token: String
+    public var tokenId: String
+
+    public init(token: String, tokenId: String) {
+        self.token = token
+        self.tokenId = tokenId
+    }
+}
+
+/// Stores the Rail device credential outside the repository. Rail does not share the mid-plane key.
 public protocol RailTokenStore: Sendable {
-    func load() throws -> String?
-    func save(_ token: String) throws
+    func load() throws -> RailDeviceCredential?
+    func save(_ credential: RailDeviceCredential) throws
     func clear() throws
 }
 
 public final class InMemoryRailTokenStore: RailTokenStore, @unchecked Sendable {
     private let lock = NSLock()
-    private var stored: String?
+    private var stored: RailDeviceCredential?
 
-    public init(token: String? = nil) {
-        stored = token
+    public init(credential: RailDeviceCredential? = nil) {
+        stored = credential
     }
 
-    public func load() throws -> String? {
+    public func load() throws -> RailDeviceCredential? {
         lock.lock()
         defer { lock.unlock() }
         return stored
     }
 
-    public func save(_ token: String) throws {
+    public func save(_ credential: RailDeviceCredential) throws {
         lock.lock()
         defer { lock.unlock() }
-        stored = token
+        stored = credential
     }
 
     public func clear() throws {
@@ -56,13 +68,20 @@ public struct KeychainRailTokenStore: RailTokenStore {
         guard status == errSecSuccess, let data = item as? Data else {
             throw RailKeychainFailure(status: status)
         }
-        return String(data: data, encoding: .utf8)
+        guard let credential = try? JSONDecoder().decode(RailDeviceCredential.self, from: data),
+              !credential.token.isEmpty,
+              !credential.tokenId.isEmpty
+        else {
+            try clear()
+            return nil
+        }
+        return credential
     }
 
-    public func save(_ token: String) throws {
+    public func save(_ credential: RailDeviceCredential) throws {
         try clear()
         var query = baseQuery()
-        query[kSecValueData as String] = Data(token.utf8)
+        query[kSecValueData as String] = try JSONEncoder().encode(credential)
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw RailKeychainFailure(status: status)

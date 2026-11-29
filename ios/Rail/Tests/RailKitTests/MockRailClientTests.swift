@@ -18,7 +18,7 @@ final class MockRailClientTests: XCTestCase {
         let client = MockRailClient()
         let page = try await client.listRequests(lane: .approvals, page: 1, pageSize: 25)
         XCTAssertEqual(page.meta.total, 2)
-        XCTAssertEqual(page.data.map(\.key), ["R-1096", "R-1091"])
+        XCTAssertEqual(page.data.map(\.key), ["R-1091", "R-1096"])
         XCTAssertTrue(page.data.allSatisfy { $0.stage == .waitingOnApproval })
         XCTAssertTrue(page.data.allSatisfy { $0.approver?.id == MockRailClient.callerID })
         XCTAssertTrue(page.data.contains { $0.overdue && $0.stale && $0.key == "R-1096" })
@@ -135,6 +135,7 @@ final class MockRailClientTests: XCTestCase {
             deviceName: "William's iPhone"
         )
         XCTAssertEqual(issued.token, MockRailClient.mockToken)
+        XCTAssertEqual(issued.tokenId, MockRailClient.mockTokenId)
         XCTAssertEqual(issued.user.name, "Jordan Hale")
         XCTAssertEqual(issued.user.role, .approver)
 
@@ -151,6 +152,13 @@ final class MockRailClientTests: XCTestCase {
         } catch let failure as RailFailure {
             XCTAssertEqual(failure.code, "inactive")
             XCTAssertEqual(failure.statusCode, 403)
+        }
+        try await client.revokeSession(id: MockRailClient.mockTokenId)
+        do {
+            try await client.revokeSession(id: "missing")
+            XCTFail("expected not_found")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.code, "not_found")
         }
     }
 }

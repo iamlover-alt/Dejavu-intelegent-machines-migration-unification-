@@ -3,16 +3,14 @@ import RailKit
 
 @MainActor
 final class RailModel: ObservableObject {
-    @Published var mode: RailClientMode = .mock
-    @Published var baseURL: String = RailConfiguration.production.absoluteString
     @Published var mobileTokenExchangeEnabled = false
     @Published var queue = RailQueueState.empty
     @Published var approvals = RailApprovalsState.empty
     @Published var overview = RailOverviewState.empty
-    @Published var hasToken = false
+    @Published var hasSession = false
 
     let tokenStore: any RailTokenStore
-    private var clientCache: (mode: RailClientMode, baseURL: String, flag: Bool, client: any RailClient)?
+    private var clientCache: (any RailClient)?
 
     init(tokenStore: (any RailTokenStore)? = nil) {
         if let tokenStore {
@@ -23,21 +21,13 @@ final class RailModel: ObservableObject {
         refreshTokenPresence()
     }
 
+    /// The app stays on the mock until `POST /api/auth/mobile-token` ships. There is no live mode and no pasted admin token.
     func client() -> any RailClient {
-        if let clientCache, clientCache.mode == mode, clientCache.baseURL == baseURL, clientCache.flag == mobileTokenExchangeEnabled {
-            return clientCache.client
+        if let clientCache {
+            return clientCache
         }
-        let url = URL(string: baseURL) ?? RailConfiguration.production
-        let made: any RailClient
-        if mode == .mock {
-            made = MockRailClient()
-        } else {
-            made = LiveRailClient(
-                tokenStore: tokenStore,
-                configuration: RailConfiguration(baseURL: url, mobileTokenExchangeEnabled: mobileTokenExchangeEnabled)
-            )
-        }
-        clientCache = (mode, baseURL, mobileTokenExchangeEnabled, made)
+        let made = MockRailClient()
+        clientCache = made
         return made
     }
 
@@ -50,28 +40,26 @@ final class RailModel: ObservableObject {
     }
 
     func refreshTokenPresence() {
-        let stored = (try? tokenStore.load())?.trimmingCharacters(in: .whitespacesAndNewlines)
-        hasToken = stored?.isEmpty == false
+        let stored = try? tokenStore.load()
+        hasSession = stored?.tokenId.isEmpty == false
     }
 
-    func saveToken(_ token: String) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            try? tokenStore.clear()
-        } else {
-            try? tokenStore.save(trimmed)
-        }
-        refreshTokenPresence()
-    }
-
-    func clearToken() {
+    func clearSession() {
         try? tokenStore.clear()
         refreshTokenPresence()
     }
 
-    func storeIssuedToken(_ token: String) {
-        try? tokenStore.save(token)
+    func storeIssuedCredential(token: String, tokenId: String) {
+        try? tokenStore.save(RailDeviceCredential(token: token, tokenId: tokenId))
         refreshTokenPresence()
+    }
+
+    /// Revokes the device session with `DELETE /api/sessions/{tokenId}`. Does not call cookie logout.
+    func signOut() async {
+        if let tokenId = (try? tokenStore.load())?.tokenId, !tokenId.isEmpty {
+            try? await client().revokeSession(id: tokenId)
+        }
+        clearSession()
     }
 
     func refreshQueue() async {

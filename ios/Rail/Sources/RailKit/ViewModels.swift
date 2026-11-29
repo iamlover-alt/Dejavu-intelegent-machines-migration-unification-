@@ -426,8 +426,9 @@ public struct RailSignInState: Equatable, Sendable {
     public var step: Step
     public var failure: RailFailure?
     public var proposedMessage: String?
-    /// Set only after a successful exchange. The app stores it in the Keychain and does not log it.
+    /// Set only after a successful exchange. The app stores both in the Keychain and does not log them.
     public var token: String?
+    public var tokenId: String?
 
     public static let empty = RailSignInState(
         email: "",
@@ -436,7 +437,8 @@ public struct RailSignInState: Equatable, Sendable {
         step: .email,
         failure: nil,
         proposedMessage: nil,
-        token: nil
+        token: nil,
+        tokenId: nil
     )
 }
 
@@ -446,7 +448,7 @@ public enum RailSignInAction: Equatable, Sendable {
     case editDeviceName(String)
     case continueToCode
     case submitStarted
-    case succeeded(token: String, name: String)
+    case succeeded(token: String, tokenId: String, name: String)
     case failed(RailFailure)
     case proposed(String)
 }
@@ -479,20 +481,24 @@ public enum RailSignInReducer {
             state.failure = nil
             state.proposedMessage = nil
             state.token = nil
-        case .succeeded(let token, let name):
+            state.tokenId = nil
+        case .succeeded(let token, let tokenId, let name):
             state.step = .succeeded(name: name)
             state.token = token
+            state.tokenId = tokenId
             state.failure = nil
             state.proposedMessage = nil
         case .failed(let failure):
             state.step = .failed
             state.failure = failure
             state.token = nil
+            state.tokenId = nil
         case .proposed(let message):
             state.step = .failed
             state.proposedMessage = message
             state.failure = nil
             state.token = nil
+            state.tokenId = nil
         }
         return state
     }
@@ -517,7 +523,7 @@ public enum RailSignInLoader {
         var actions: [RailSignInAction] = [.submitStarted]
         do {
             let issued = try await client.createMobileToken(email: email, code: state.code, deviceName: state.deviceName)
-            actions.append(.succeeded(token: issued.token, name: issued.user.name))
+            actions.append(.succeeded(token: issued.token, tokenId: issued.tokenId, name: issued.user.name))
         } catch let proposed as ProposedOperation {
             actions.append(.proposed(proposed.message))
         } catch let failure as RailFailure {

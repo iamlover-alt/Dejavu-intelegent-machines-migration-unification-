@@ -22,8 +22,8 @@ struct RailMiddleware: ClientMiddleware {
 
         var request = request
         if operationID != Operations.GetHealth.id && operationID != Operations.CreateMobileToken.id {
-            let token = try tokenStore.load()?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let token, !token.isEmpty else {
+            let credential = try tokenStore.load()
+            guard let credential, !credential.token.isEmpty, !credential.tokenId.isEmpty else {
                 log.log("\(operationID) failed code=unauthorized")
                 throw RailFailure(
                     statusCode: 401,
@@ -31,7 +31,7 @@ struct RailMiddleware: ClientMiddleware {
                     message: "Missing or invalid bearer token."
                 )
             }
-            request.headerFields[.authorization] = "Bearer \(token)"
+            request.headerFields[.authorization] = "Bearer \(credential.token)"
         }
 
         do {

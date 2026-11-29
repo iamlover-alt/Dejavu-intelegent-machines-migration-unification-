@@ -12,11 +12,16 @@ final class LiveRailClientTests: XCTestCase {
             let path = request.path ?? ""
             XCTAssertTrue(path.contains("/api/requests"), path)
             XCTAssertTrue(path.contains("lane=desk"), path)
+            XCTAssertFalse(path.contains("ownerId="), path)
+            XCTAssertFalse(path.contains("approverId="), path)
+            XCTAssertFalse(path.contains("requesterEmail="), path)
+            XCTAssertFalse(path.contains("stage="), path)
+            XCTAssertFalse(path.contains("attention="), path)
             return (200, Data(Self.listJSON.utf8), "application/json")
         }
         let log = CaptureRailLog()
         let client = LiveRailClient(
-            tokenStore: InMemoryRailTokenStore(token: "secret-token"),
+            tokenStore: InMemoryRailTokenStore(credential: .init(token: "secret-token", tokenId: "clsess-test")),
             log: log,
             transport: transport
         )
@@ -49,7 +54,10 @@ final class LiveRailClientTests: XCTestCase {
             let payload = #"{"error":{"code":"forbidden","message":"Only the named approver can approve.","fields":{"stage":"waiting"}}}"#
             return (403, Data(payload.utf8), "application/json")
         }
-        let client = LiveRailClient(tokenStore: InMemoryRailTokenStore(token: "secret-token"), transport: transport)
+        let client = LiveRailClient(
+            tokenStore: InMemoryRailTokenStore(credential: .init(token: "secret-token", tokenId: "clsess-test")),
+            transport: transport
+        )
         do {
             _ = try await client.approveRequest(id: "R-1048", note: nil)
             XCTFail("expected forbidden")
@@ -77,6 +85,20 @@ final class LiveRailClientTests: XCTestCase {
         }
         let sent = await transport.requests
         XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testSignOutDeletesTheSessionAndDoesNotCallLogout() async throws {
+        let transport = ScriptedRailTransport { request, _ in
+            XCTAssertEqual(request.method, .delete)
+            XCTAssertEqual(request.path, "/api/sessions/clsessjordanphone01")
+            XCTAssertFalse((request.path ?? "").contains("/api/auth/logout"))
+            return (200, Data(#"{"data":{"revoked":true}}"#.utf8), "application/json")
+        }
+        let client = LiveRailClient(
+            tokenStore: InMemoryRailTokenStore(credential: .init(token: "secret-token", tokenId: "clsessjordanphone01")),
+            transport: transport
+        )
+        try await client.revokeSession(id: "clsessjordanphone01")
     }
 
     private static let listJSON = """

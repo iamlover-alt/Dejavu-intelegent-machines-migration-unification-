@@ -23,7 +23,7 @@ final class ViewModelTests: XCTestCase {
     func testApproveSuccessAndFailureKeepButtonsEnabledAfterward() async throws {
         let client = MockRailClient()
         var state = await RailApprovalsLoader.refresh(client).reduce(RailApprovalsState.empty, RailApprovalsReducer.reduce)
-        XCTAssertEqual(state.requests.map(\.key), ["R-1096", "R-1091"])
+        XCTAssertEqual(state.requests.map(\.key), ["R-1091", "R-1096"])
         XCTAssertTrue(state.decisionsEnabled)
 
         state = RailApprovalsReducer.reduce(state, .confirmApprove(id: "clreq1091"))
@@ -176,6 +176,7 @@ final class ViewModelTests: XCTestCase {
         }
         XCTAssertEqual(name, "Jordan Hale")
         XCTAssertEqual(state.token, MockRailClient.mockToken)
+        XCTAssertEqual(state.tokenId, MockRailClient.mockTokenId)
         let tokenCalls = await client.mobileTokenCalls
         XCTAssertEqual(tokenCalls, 1)
     }
@@ -222,6 +223,10 @@ private final class ScriptedRailClient: RailClient, @unchecked Sendable {
     }
 
     func createMobileToken(email: String, code: String, deviceName: String) async throws -> Components.Schemas.MobileTokenData {
+        throw RailFailure(statusCode: nil, code: nil, message: "unset")
+    }
+
+    func revokeSession(id: String) async throws {
         throw RailFailure(statusCode: nil, code: nil, message: "unset")
     }
 }

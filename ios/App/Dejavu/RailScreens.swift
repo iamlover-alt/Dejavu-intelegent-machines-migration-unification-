@@ -84,7 +84,7 @@ struct RailQueueScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Open requests you own. GET /api/requests?lane=desk.")
+                Text("Open requests you own. The app sends lane=desk only, so the server keeps its default sort, updatedAt descending.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink.opacity(0.72))
                 if let failure = model.queue.failure {
@@ -221,7 +221,7 @@ struct RailOverviewScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 Text("Company board. GET /api/reports/overview.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink.opacity(0.72))
@@ -240,7 +240,7 @@ struct RailOverviewScreen: View {
                     categoryList(report)
                     requestList("Overdue", report.overdue)
                     requestList("Stale", report.stale)
-                    Text("Unassigned open requests: \(report.unassigned). Stale means no activity for \(report.staleDays) days.")
+                    Text("Unassigned open requests: \(report.unassigned). Stale means no activity for \(report.staleDays) days. Overdue and stale lists include every open match and scroll with this page.")
                         .font(.caption)
                         .foregroundStyle(Theme.ink.opacity(0.65))
                 } else if model.overview.phase == .loading {
@@ -490,47 +490,15 @@ struct RailDetailScreen: View {
 struct RailSettingsView: View {
     @EnvironmentObject private var model: RailModel
     @Environment(\.dismiss) private var dismiss
-    @State private var draftToken = ""
     @State private var showSignIn = false
-    @State private var savedNote: String?
+    @State private var signOutNote: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Client") {
-                    Picker("Mode", selection: $model.mode) {
-                        Text("Mock").tag(RailClientMode.mock)
-                        Text("Live").tag(RailClientMode.live)
-                    }
-                    .pickerStyle(.segmented)
-                    TextField("Base URL", text: $model.baseURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    Text("Default is https://rail-ops-hub.fly.dev. Rail is not the mid-plane gateway.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Section("Bearer token") {
-                    SecureField("Rail bearer token", text: $draftToken)
-                    Text(model.hasToken ? "A token is stored in the Keychain." : "No token stored.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("Save token") {
-                        model.saveToken(draftToken)
-                        draftToken = ""
-                        savedNote = model.hasToken ? "Saved. The token is not written into the repo." : "Cleared."
-                    }
-                    Button("Remove token", role: .destructive) {
-                        model.clearToken()
-                        draftToken = ""
-                        savedNote = "Removed."
-                    }
-                    if let savedNote {
-                        Text(savedNote)
-                            .font(.caption)
-                    }
-                    Text("Until the mobile token exists, a live call needs an admin automation token. It acts as the admin who created it. The value stays in the Keychain.")
+                    Text("Mock")
+                    Text("Rail stays on the mock until POST /api/auth/mobile-token ships. There is no live mode, and the app does not accept a pasted admin token.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -540,6 +508,20 @@ struct RailSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button("Sign in") { showSignIn = true }
+                    Button("Sign out this device", role: .destructive) {
+                        Task {
+                            await model.signOut()
+                            signOutNote = "Signed out. The device session was revoked with DELETE /api/sessions/{id}."
+                        }
+                    }
+                    .disabled(!model.hasSession)
+                    Text(model.hasSession ? "A device session is stored in the Keychain." : "No device session. Sign-out deletes the session id from the mobile token. It does not call cookie logout.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let signOutNote {
+                        Text(signOutNote)
+                            .font(.caption)
+                    }
                 }
             }
             .navigationTitle("Rail")
@@ -582,7 +564,7 @@ struct RailSignInView: View {
                     }
                 } else if case .succeeded(let name) = state.step {
                     Section {
-                        Text("Signed in as \(name). The token is in the Keychain.")
+                        Text("Signed in as \(name). The device session is in the Keychain.")
                     }
                 } else {
                     Section("6-digit code") {
@@ -644,11 +626,11 @@ struct RailSignInView: View {
         for action in actions {
             state = RailSignInReducer.reduce(state, action)
         }
-        if let token = state.token {
-            model.storeIssuedToken(token)
-            state = RailSignInReducer.reduce(state, .editCode(state.code))
+        if let token = state.token, let tokenId = state.tokenId {
+            model.storeIssuedCredential(token: token, tokenId: tokenId)
             var cleared = state
             cleared.token = nil
+            cleared.tokenId = nil
             state = cleared
         }
     }

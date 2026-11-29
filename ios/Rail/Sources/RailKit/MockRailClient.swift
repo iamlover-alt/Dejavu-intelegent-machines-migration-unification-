@@ -12,6 +12,9 @@ public actor MockRailClient: RailClient {
     /// Returned by the mock exchange. Not a live credential.
     public static let mockToken = "mock-mobile-token"
 
+    /// Session id returned with the mock mobile token. `DELETE /api/sessions/{id}` uses it.
+    public static let mockTokenId = "clsessjordanphone01"
+
     public private(set) var approveCalls = 0
     public private(set) var rejectCalls = 0
     public private(set) var mobileTokenCalls = 0
@@ -42,7 +45,10 @@ public actor MockRailClient: RailClient {
         let matched = records
             .map { flagged($0.request) }
             .filter { matches($0, lane: lane) }
-            .sorted { $0.number > $1.number }
+            .sorted { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+                return lhs.number > rhs.number
+            }
         let start = (page - 1) * pageSize
         let window = start < matched.count ? Array(matched.dropFirst(start).prefix(pageSize)) : []
         return Components.Schemas.RequestListEnvelope(
@@ -203,7 +209,17 @@ public actor MockRailClient: RailClient {
             failedCodes += 1
             throw RailFailure(statusCode: 400, code: "invalid_link", message: "That code is invalid or expired.")
         }
-        return Components.Schemas.MobileTokenData(token: Self.mockToken, user: RailFixtures.jordan)
+        return Components.Schemas.MobileTokenData(
+            token: Self.mockToken,
+            tokenId: Self.mockTokenId,
+            user: RailFixtures.jordan
+        )
+    }
+
+    public func revokeSession(id: String) async throws {
+        guard id == Self.mockTokenId else {
+            throw RailFailure(statusCode: 404, code: "not_found", message: "Session not found.")
+        }
     }
 
     private func matches(

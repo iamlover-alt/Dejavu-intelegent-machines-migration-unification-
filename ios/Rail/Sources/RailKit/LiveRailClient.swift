@@ -22,6 +22,7 @@ public final class LiveRailClient: RailClient, @unchecked Sendable {
         self.log = log
         client = Client(
             serverURL: configuration.baseURL,
+            configuration: .init(dateTranscoder: RailDateTranscoder()),
             transport: transport ?? URLSessionTransport(),
             middlewares: [
                 RailMiddleware(
@@ -39,6 +40,7 @@ public final class LiveRailClient: RailClient, @unchecked Sendable {
         pageSize: Int?
     ) async throws -> Components.Schemas.RequestListEnvelope {
         let output = try await unwrapping {
+            // Lane sets the caller filter. Do not also send ownerId, approverId, requesterEmail, stage, or attention.
             try await client.listRequests(.init(query: .init(lane: lane, page: page, pageSize: pageSize)))
         }
         switch output {
@@ -125,6 +127,24 @@ public final class LiveRailClient: RailClient, @unchecked Sendable {
         }
     }
 
+    public func revokeSession(id: String) async throws {
+        let output = try await unwrapping {
+            try await client.revokeSession(.init(path: .init(id: id)))
+        }
+        switch output {
+        case .ok(let ok):
+            _ = try ok.body.json
+        case .unauthorized(let response):
+            try fail(401, try response.body.json)
+        case .forbidden(let response):
+            try fail(403, try response.body.json)
+        case .notFound(let response):
+            try fail(404, try response.body.json)
+        case .undocumented(let statusCode, let payload):
+            try await failUndocumented(statusCode, payload)
+        }
+    }
+
     public func createMobileToken(
         email: String,
         code: String,
@@ -183,5 +203,23 @@ public final class LiveRailClient: RailClient, @unchecked Sendable {
             }
             throw RailFailure(statusCode: nil, code: nil, message: error.causeDescription)
         }
+    }
+}
+
+/// Response `dueDate` values are ISO-8601 date-time, including fractional seconds.
+/// A `YYYY-MM-DD` string is not a response value and does not decode.
+struct RailDateTranscoder: DateTranscoder {
+    private static let fractional = ISO8601DateTranscoder.iso8601WithFractionalSeconds
+    private static let wholeSeconds = ISO8601DateTranscoder.iso8601
+
+    func encode(_ date: Date) throws -> String {
+        try Self.fractional.encode(date)
+    }
+
+    func decode(_ dateString: String) throws -> Date {
+        if let parsed = try? Self.fractional.decode(dateString) {
+            return parsed
+        }
+        return try Self.wholeSeconds.decode(dateString)
     }
 }

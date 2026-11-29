@@ -130,6 +130,39 @@ final class ContractDecodingTests: XCTestCase {
         XCTAssertNil(envelope.data.activities[0].actor)
     }
 
+    func testPublishedListDetailOverviewAndErrorExamples() throws {
+        let list = try Self.decoder.decode(Components.Schemas.RequestListEnvelope.self, from: Data(Self.listExample.utf8))
+        XCTAssertEqual(list.meta.total, 2)
+        XCTAssertEqual(list.data.map(\.key), ["R-1042", "R-1043"])
+        XCTAssertEqual(list.data[0].owner?.name, "Jordan Hale")
+        XCTAssertNil(list.data[0].approver)
+        XCTAssertNil(list.data[0].createdBy)
+        XCTAssertEqual(list.data[1].overdue, true)
+
+        let detail = try Self.decoder.decode(Components.Schemas.RequestDetailEnvelope.self, from: Data(Self.detailExample.utf8))
+        XCTAssertEqual(detail.data.request.createdBy?.name, "Alex Nguyen")
+        XCTAssertEqual(detail.data.activities.map(\._type), [.comment, .stageChange, .created])
+        XCTAssertEqual(detail.data.activities[0].actor?.email, "jordan.hale@rail.test")
+
+        let overview = try Self.decoder.decode(Components.Schemas.OverviewEnvelope.self, from: Data(Self.overviewExample.utf8))
+        XCTAssertEqual(overview.data.counts.byStage.rejected, 0)
+        XCTAssertEqual(overview.data.counts.byStage.cancelled, 1)
+        XCTAssertEqual(overview.data.overdue.map(\.key), ["R-1043"])
+        XCTAssertTrue(overview.data.stale.isEmpty)
+        XCTAssertEqual(overview.data.byCategory.additionalProperties["IT"], 3)
+        XCTAssertEqual(overview.data.byCategory.additionalProperties["OTHER"], 1)
+
+        let envelope = try JSONDecoder().decode(Components.Schemas.ErrorEnvelope.self, from: Data(Self.errorExample.utf8))
+        XCTAssertEqual(envelope.error.fields?.additionalProperties["title"], "Title must be at least 3 characters.")
+        XCTAssertEqual(envelope.error.fields?.additionalProperties["requesterEmail"], "Enter a valid email.")
+
+        let note = try JSONDecoder().decode(Components.Schemas.ErrorEnvelope.self, from: Data(Self.noteErrorExample.utf8))
+        XCTAssertEqual(note.error.fields?.additionalProperties["note"], "Add a note explaining the return.")
+
+        let comment = try JSONDecoder().decode(Components.Schemas.ErrorEnvelope.self, from: Data(Self.commentErrorExample.utf8))
+        XCTAssertEqual(comment.error.fields?.additionalProperties["body"], "Write a comment.")
+    }
+
     func testOverviewFixtureDecodesStageCounts() throws {
         let json = """
         {"data":{"staleDays":5,"counts":{"open":2,"overdue":1,"waiting":1,"doneThisWeek":0,"byStage":{"NEW":1,"IN_PROGRESS":0,"WAITING_ON_APPROVAL":1,"DONE":0,"REJECTED":0,"CANCELLED":0}},"byOwner":[{"id":"cluserowner0001","name":"Lena Ortiz","email":"lena.ortiz@rail.test","open":1}],"unassigned":1,"byCategory":{"FACILITIES":1},"overdue":[],"stale":[]}}
@@ -142,6 +175,30 @@ final class ContractDecodingTests: XCTestCase {
         XCTAssertNil(envelope.data.byCategory.additionalProperties["HR"])
         XCTAssertEqual(envelope.data.unassigned, 1)
     }
+
+    private static let listExample = """
+    {"data":[{"id":"clreq1042laptop01","number":1042,"key":"R-1042","title":"Replacement laptop for Avery Cole","description":"Avery starts Thursday on the brand team. They need a 14-inch machine, imaged with the design stack, before orientation.","category":"IT","priority":"HIGH","stage":"IN_PROGRESS","requester":{"name":"Alex Nguyen","email":"alex.nguyen@rail.test"},"dueDate":"2026-12-01T23:59:59.999Z","approvalRequired":false,"approvalStatus":"NOT_REQUIRED","owner":{"id":"cluserjordan0001","name":"Jordan Hale","email":"jordan.hale@rail.test","role":"AGENT","title":"IT lead","active":true},"approver":null,"createdAt":"2026-11-26T21:15:00.000Z","updatedAt":"2026-11-28T18:12:00.000Z","lastActivityAt":"2026-11-28T18:12:00.000Z","overdue":false,"stale":false},{"id":"clreq1043badge01","number":1043,"key":"R-1043","title":"Badge access for the 4th floor studio","description":"The spring campaign team is using Studio B for the next three weeks. Alex and two contractors need badge access before Monday's shoot.","category":"FACILITIES","priority":"MEDIUM","stage":"NEW","requester":{"name":"Alex Nguyen","email":"alex.nguyen@rail.test"},"dueDate":"2026-11-27T23:59:59.999Z","approvalRequired":false,"approvalStatus":"NOT_REQUIRED","owner":{"id":"cluserlena0000001","name":"Lena Ortiz","email":"lena.ortiz@rail.test","role":"AGENT","title":"Workplace","active":true},"approver":null,"createdAt":"2026-11-26T21:20:00.000Z","updatedAt":"2026-11-26T21:20:00.000Z","lastActivityAt":"2026-11-26T21:20:00.000Z","overdue":true,"stale":false}],"meta":{"page":1,"pageSize":25,"total":2}}
+    """
+
+    private static let detailExample = """
+    {"data":{"id":"clreq1042laptop01","number":1042,"key":"R-1042","title":"Replacement laptop for Avery Cole","description":"Avery starts Thursday on the brand team. They need a 14-inch machine, imaged with the design stack, before orientation. The old loaner they used last month has a failing battery.","category":"IT","priority":"HIGH","stage":"IN_PROGRESS","requester":{"name":"Alex Nguyen","email":"alex.nguyen@rail.test"},"dueDate":"2026-12-01T23:59:59.999Z","approvalRequired":false,"approvalStatus":"NOT_REQUIRED","owner":{"id":"cluserjordan0001","name":"Jordan Hale","email":"jordan.hale@rail.test","role":"AGENT","title":"IT lead","active":true},"approver":null,"createdBy":{"id":"cluseralex0000001","name":"Alex Nguyen","email":"alex.nguyen@rail.test","role":"REQUESTER","title":"Account manager","active":true},"createdAt":"2026-11-26T21:15:00.000Z","updatedAt":"2026-11-28T18:12:00.000Z","lastActivityAt":"2026-11-28T18:12:00.000Z","overdue":false,"stale":false,"activities":[{"id":"clact1042comment1","type":"COMMENT","body":"Ordered a 14-inch. It arrives Thursday morning and I'll image it before handoff.","createdAt":"2026-11-28T18:12:00.000Z","actor":{"id":"cluserjordan0001","name":"Jordan Hale","email":"jordan.hale@rail.test"}},{"id":"clact1042stage01","type":"STAGE_CHANGE","body":"Stage changed from New to In progress.","createdAt":"2026-11-27T09:15:00.000Z","actor":{"id":"cluserjordan0001","name":"Jordan Hale","email":"jordan.hale@rail.test"}},{"id":"clact1042create1","type":"CREATED","body":"Opened by Alex Nguyen. Routed to Jordan Hale.","createdAt":"2026-11-26T21:15:00.000Z","actor":{"id":"cluseralex0000001","name":"Alex Nguyen","email":"alex.nguyen@rail.test"}}]}}
+    """
+
+    private static let overviewExample = """
+    {"data":{"staleDays":5,"counts":{"open":9,"overdue":2,"waiting":2,"doneThisWeek":1,"byStage":{"NEW":3,"IN_PROGRESS":4,"WAITING_ON_APPROVAL":2,"DONE":3,"REJECTED":0,"CANCELLED":1}},"byOwner":[{"id":"cluserjordan0001","name":"Jordan Hale","email":"jordan.hale@rail.test","open":3},{"id":"cluserlena0000001","name":"Lena Ortiz","email":"lena.ortiz@rail.test","open":2}],"unassigned":1,"byCategory":{"IT":3,"FACILITIES":2,"FINANCE":2,"HR":1,"OTHER":1},"overdue":[{"id":"clreq1043badge01","number":1043,"key":"R-1043","title":"Badge access for the 4th floor studio","description":"The spring campaign team is using Studio B for the next three weeks.","category":"FACILITIES","priority":"MEDIUM","stage":"NEW","requester":{"name":"Alex Nguyen","email":"alex.nguyen@rail.test"},"dueDate":"2026-11-27T23:59:59.999Z","approvalRequired":false,"approvalStatus":"NOT_REQUIRED","owner":{"id":"cluserlena0000001","name":"Lena Ortiz","email":"lena.ortiz@rail.test","role":"AGENT","title":"Workplace","active":true},"approver":null,"createdAt":"2026-11-26T21:20:00.000Z","updatedAt":"2026-11-26T21:20:00.000Z","lastActivityAt":"2026-11-26T21:20:00.000Z","overdue":true,"stale":false}],"stale":[]}}
+    """
+
+    private static let errorExample = """
+    {"error":{"code":"invalid_body","message":"Invalid request.","fields":{"title":"Title must be at least 3 characters.","requesterEmail":"Enter a valid email."}}}
+    """
+
+    private static let noteErrorExample = """
+    {"error":{"code":"invalid_body","message":"A note is required.","fields":{"note":"Add a note explaining the return."}}}
+    """
+
+    private static let commentErrorExample = """
+    {"error":{"code":"invalid_body","message":"Invalid comment.","fields":{"body":"Write a comment."}}}
+    """
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()

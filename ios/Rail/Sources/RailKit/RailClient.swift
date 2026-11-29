@@ -29,4 +29,8 @@ public protocol RailClient: Sendable {
 
     /// Proposed. `LiveRailClient` throws `ProposedOperation` unless the exchange flag is on.
     func createMobileToken(email: String, code: String, deviceName: String) async throws -> Components.Schemas.MobileTokenData
+
+    /// `DELETE /api/sessions/{id}`. This is how a device revokes its own mobile token.
+    /// `POST /api/auth/logout` is cookie-only and is not a client call.
+    func revokeSession(id: String) async throws
 }

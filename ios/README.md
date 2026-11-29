@@ -25,18 +25,16 @@ Errors are `GatewayErrorEnvelope`: `error.code`, `error.message`, `error.request
 
 ## Rail
 
-Rail is the ops hub at `https://rail-ops-hub.fly.dev`. It is not behind the mid-plane gateway. It has its own base URL and its own Keychain token (`com.dejavu.intelligentmachines.ios.rail` / `rail-bearer`). The mid-plane key is a different item.
+Rail is the ops hub at `https://rail-ops-hub.fly.dev`. It is not behind the mid-plane gateway. The Rail tab stays on the mock until `POST /api/auth/mobile-token` ships. It does not offer a live mode and it does not accept a pasted admin automation token. A device credential, when that proposed exchange is turned on, is a token plus a `tokenId` in the Keychain (`com.dejavu.intelligentmachines.ios.rail` / `rail-bearer`). That item is not the mid-plane key. Do not commit a token.
 
-The Rail tab has three sections:
+The Rail tab has three sections. List calls send `lane` and paging only. The server default sort is `updatedAt` descending.
 
 - **Queue** calls `GET /api/requests?lane=desk`.
 - **Approvals** calls `GET /api/requests?lane=approvals`. Approve calls `POST /api/requests/{id}/approve` and closes the request. Reject calls `POST /api/requests/{id}/reject`, which returns the request to its owner and leaves it open. Both ask for confirmation first. Reject requires a note. The buttons stay disabled while a request is in flight.
-- **Overview** calls `GET /api/reports/overview`.
+- **Overview** calls `GET /api/reports/overview`. The overdue and stale arrays are uncapped and scroll with the page.
 - A request row opens `GET /api/requests/{id}`.
 
-The default mode is **Mock**, so the tab runs without Rail and without a token. Rail settings switch to Live and can store a bearer token. Do not commit a token.
-
-`POST /api/auth/mobile-token` is tagged `x-status: proposed` and is not built. Sign-in collects an email and a 6-digit code, then stops. The call is behind the setting "Call proposed POST /api/auth/mobile-token", which is off. Turning it on is the only way the live client will send that request.
+`POST /api/auth/mobile-token` is tagged `x-status: proposed` and is not built. Sign-in collects an email and a 6-digit code, then stops. The call is behind the setting "Call proposed POST /api/auth/mobile-token", which is off. Sign-out calls `DELETE /api/sessions/{tokenId}`. It does not call `POST /api/auth/logout`, which only reads the cookie.
 
 `RailKit` generates its client with swift-openapi-generator. The plugin reads `ios/Rail/Sources/RailAPI/openapi.yaml`, which `ios/Rail/scripts/prepare_generator_spec.py` derives from the vendored file. The script does not add operations or properties. See `ios/RAIL_CONTRACT_QUESTIONS.md` for the shapes the generator cannot consume as written, and for the questions still open with Neutral Ops.
 
@@ -48,7 +46,7 @@ Requirements: Xcode 16 or newer, iOS 17 simulator.
 open ios/App/Dejavu.xcodeproj
 ```
 
-The scheme is `Dejavu`. The mid-plane tab defaults to **Mock**, so it runs without a gateway and without an API key. Debug settings (the sliders button) switch between Mock and Live. The Rail tab also defaults to Mock. Its settings are the person button on that tab.
+The scheme is `Dejavu`. The mid-plane tab defaults to **Mock**, so it runs without a gateway and without an API key. Debug settings (the sliders button) switch between Mock and Live. The Rail tab is mock-only. Its settings are the person button on that tab.
 
 Live mode:
 
