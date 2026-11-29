@@ -132,6 +132,8 @@ final class MockMidplaneClientTests: XCTestCase {
         let first = try await client.listAgents(limit: 4, cursor: nil)
         XCTAssertEqual(first.limit, 4)
         XCTAssertEqual(first.data.map(\.title), ["Bot Builder", "Storefront", "Front Desk", "Grok Bot"])
+        XCTAssertEqual(first.data.first?.id, "bot-builder")
+        XCTAssertEqual(first.data.first?.kind, "surface")
         let cursor = try XCTUnwrap(first.nextCursor)
         let second = try await client.listAgents(limit: 4, cursor: cursor)
         XCTAssertEqual(second.data.first?.title, "Money Desk")

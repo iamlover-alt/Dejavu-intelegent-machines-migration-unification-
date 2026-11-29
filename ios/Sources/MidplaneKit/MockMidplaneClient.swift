@@ -111,7 +111,7 @@ public actor MockMidplaneClient: MidplaneClient {
         let window = Array(roster.dropFirst(start).prefix(pageLimit))
         let next = (start + pageLimit < roster.count && !window.isEmpty) ? Self.encodeCursor(window[window.count - 1].name) : nil
         let agents = window.map {
-            Components.Schemas.Agent(name: $0.name, title: $0.title, status: $0.status)
+            Components.Schemas.Agent(id: $0.id, name: $0.name, title: $0.title, kind: $0.kind, status: $0.status)
         }
         return Components.Schemas.AgentPage(data: agents, nextCursor: next, limit: pageLimit)
     }
@@ -203,25 +203,27 @@ public actor MockMidplaneClient: MidplaneClient {
     }
 
     private struct RosterEntry {
+        var id: String
         var name: String
         var title: String
+        var kind: String
         var status: String
     }
 
     /// Sample pages for offline mode, copied from `midplane/gateway/roster.json`.
     /// Callers render every entry. These names are not a closed set of roles.
-    /// The cursor is opaque to callers.
+    /// The cursor is opaque to callers. `id` and `kind` match the gateway roster.
     private static let roster: [RosterEntry] = [
-        RosterEntry(name: "bot-builder", title: "Bot Builder", status: "active"),
-        RosterEntry(name: "storefront", title: "Storefront", status: "active"),
-        RosterEntry(name: "front-desk", title: "Front Desk", status: "active"),
-        RosterEntry(name: "grok-bot", title: "Grok Bot", status: "active"),
-        RosterEntry(name: "money-desk", title: "Money Desk", status: "active"),
-        RosterEntry(name: "skeptic-lab", title: "Skeptic Lab", status: "active"),
-        RosterEntry(name: "neutral-ops", title: "Neutral Ops", status: "active"),
-        RosterEntry(name: "platform-architect", title: "Platform Architect", status: "active"),
-        RosterEntry(name: "ghost-engineer", title: "Ghost Engineer", status: "active"),
-        RosterEntry(name: "ios-studio", title: "iOS Studio", status: "active"),
+        RosterEntry(id: "bot-builder", name: "bot-builder", title: "Bot Builder", kind: "surface", status: "active"),
+        RosterEntry(id: "storefront", name: "storefront", title: "Storefront", kind: "surface", status: "active"),
+        RosterEntry(id: "front-desk", name: "front-desk", title: "Front Desk", kind: "surface", status: "active"),
+        RosterEntry(id: "grok-bot", name: "grok-bot", title: "Grok Bot", kind: "surface", status: "active"),
+        RosterEntry(id: "money-desk", name: "money-desk", title: "Money Desk", kind: "surface", status: "active"),
+        RosterEntry(id: "skeptic-lab", name: "skeptic-lab", title: "Skeptic Lab", kind: "surface", status: "active"),
+        RosterEntry(id: "neutral-ops", name: "neutral-ops", title: "Neutral Ops", kind: "ops", status: "active"),
+        RosterEntry(id: "platform-architect", name: "platform-architect", title: "Platform Architect", kind: "surface", status: "active"),
+        RosterEntry(id: "ghost-engineer", name: "ghost-engineer", title: "Ghost Engineer", kind: "surface", status: "active"),
+        RosterEntry(id: "ios-studio", name: "ios-studio", title: "iOS Studio", kind: "client", status: "active"),
     ]
 
     static func encodeCursor(_ value: String) -> String {
