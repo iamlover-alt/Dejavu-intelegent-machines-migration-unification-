@@ -4,10 +4,12 @@ FastAPI still serves /docs, /redoc, and /openapi.json, but those paths are not
 covered by require_key. This wrapper applies the same hashed-token check the
 gateway already uses, and also accepts a session cookie set by POST /app/session.
 
-The cookie is HttpOnly, SameSite=Strict, Path=/, and Secure on HTTPS. The API
-token is a long-lived credential, so it is not stored in sessionStorage or
-localStorage, which any XSS in the UI could read. SameSite=Strict keeps the
-cookie off cross-site requests. Closing the session (or the browser) clears it.
+The cookie is HttpOnly, SameSite=Lax, Path=/, and Secure on HTTPS. SameSite=Lax
+is used because SameSite=Strict cookies are often dropped in iOS in-app
+WKWebView / ITP. The HttpOnly cookie is still preferred. If the browser does
+not send it back, the /app UI may keep the token in sessionStorage for this tab
+and send Authorization: Bearer — that is readable by XSS, so /app is served
+with a strict Content-Security-Policy and no inline script or style.
 """
 
 from __future__ import annotations
@@ -156,7 +158,7 @@ def _set_session_cookie(response: Response, token: str, request: Request) -> Non
         token,
         httponly=True,
         secure=_cookie_secure(request),
-        samesite="strict",
+        samesite="lax",
         path="/",
     )
 
@@ -167,8 +169,29 @@ def _clear_session_cookie(response: Response, request: Request) -> None:
         path="/",
         secure=_cookie_secure(request),
         httponly=True,
-        samesite="strict",
+        samesite="lax",
     )
+
+
+# Strict CSP so a sessionStorage fallback token is not an easy XSS target.
+# No 'unsafe-inline' or 'unsafe-eval': CSS and JS are served as static files.
+APP_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; img-src 'self' data:; font-src 'self'; "
+    "form-action 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'"
+)
+APP_HEADERS = {
+    "Content-Security-Policy": APP_CSP,
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def _with_app_headers(response: Response) -> Response:
+    for key, value in APP_HEADERS.items():
+        response.headers[key] = value
+    return response
 
 
 def _add_app_routes(app) -> None:
@@ -177,7 +200,7 @@ def _add_app_routes(app) -> None:
     @app.get("/app/index.html", include_in_schema=False)
     def app_home() -> HTMLResponse:
         page = STATIC_DIR / "app.html"
-        return HTMLResponse(page.read_text(encoding="utf-8"))
+        return _with_app_headers(HTMLResponse(page.read_text(encoding="utf-8")))
 
     @app.get("/app/static/{name}", include_in_schema=False)
     def app_static(name: str) -> Response:
@@ -191,7 +214,7 @@ def _add_app_routes(app) -> None:
             media = "text/css"
         elif path.suffix == ".js":
             media = "application/javascript"
-        return Response(path.read_bytes(), media_type=media)
+        return _with_app_headers(Response(path.read_bytes(), media_type=media))
 
     @app.post("/app/session", include_in_schema=False)
     async def create_session(request: Request) -> Response:
