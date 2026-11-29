@@ -51,6 +51,8 @@ struct EpisodeDetailView: View {
             LabeledValue(label: "Source", value: state.source ?? "—")
             LabeledValue(label: "Outcome", value: state.outcome ?? "—")
             LabeledValue(label: "Quality", value: state.qualityScore ?? "—")
+            LabeledValue(label: "Score version", value: state.scoreVersion ?? "—")
+            LabeledValue(label: "Created", value: state.createdAt ?? "—")
             LabeledValue(label: "Latency", value: latency)
         }
         .padding(14)

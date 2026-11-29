@@ -28,7 +28,7 @@ postgres = [
 include = ["midplane*"]
 
 [tool.setuptools.package-data]
-midplane = ["gateway/roster.json"]
+midplane = ["gateway/roster.json", "prompts/*.md", "connectors/*.yaml", "agents/website/data/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

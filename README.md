@@ -43,6 +43,14 @@ python -m midplane.export --since 2026-11-01T00:00:00.000000Z --min-score 0.5 --
 
 The JSONL shape is documented in [docs/architecture/episode-flywheel.md](docs/architecture/episode-flywheel.md).
 
+## Export disjoint train and eval sets
+
+```bash
+python -m midplane.export --out-dir out/ --eval-fraction 0.2 --min-score 0.5
+```
+
+Writes `train.jsonl` and `eval.jsonl` in that same JSONL shape. The split is a deterministic hash of `--seed` and `run_id`, so the sets are disjoint and an episode keeps its set across exports. `--since`, `--min-score`, `--source`, and `--outcome` filter first. Pass `--out` for one file, or `--out-dir` for the split.
+
 ## Doc map
 
 | Document | What it decides |
@@ -51,6 +59,7 @@ The JSONL shape is documented in [docs/architecture/episode-flywheel.md](docs/ar
 | [First vertical slice](docs/architecture/first-slice.md) | What to build first: supervisor → router → code-review worker → `episode_writer`, plus acceptance criteria and a test plan |
 | [Gateway API v0](docs/api/gateway-v0.md) | The HTTP contract an iOS app can build against, including auth v0 and the iOS checklist |
 | [Episode flywheel v0](docs/architecture/episode-flywheel.md) | Postgres episodes, heuristic score, JSONL export, and `GET /v1/episodes` |
+| [Schema agent](docs/architecture/schema-agent.md) | Schema and connector registries, utilization plans, and the schema-agent worker |
 | [90-day tracker](docs/plan/90-day-tracker.md) | Placeholder milestones. Replace the rows from `dejavu_90day_plan.xlsx` |
 | [Website agent](docs/agents/website-agent.md) | Dev Guild Squarespace worker: audit, copy, and an implementation guide |
 
@@ -75,7 +84,7 @@ python -m pytest
 - One episode is written at the end of every graph run, including failed runs.
 - Provenance on every episode is `dev_guild`, `trading`, or `app`.
 - Trading actions go through the external trading control service. Broker credentials stay in that service. Paper mode, hard limits, and the kill switch are enforced there, outside the LLM.
-- The first registered Dev Guild worker is `code_review`.
+- Registered Dev Guild workers are `code_review` and `schema_agent`.
 
 ## External artifacts
 
