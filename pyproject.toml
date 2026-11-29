@@ -13,6 +13,7 @@ dependencies = [
   "fastapi==0.165.0",
   "uvicorn==0.54.0",
   "pydantic==2.12.5",
+  "numpy==2.2.6",
   "PyYAML==6.0.4",
 ]
 
@@ -23,12 +24,15 @@ dev = [
 postgres = [
   "psycopg[binary]==3.3.9",
 ]
+embeddings = [
+  "sentence-transformers==3.4.1",
+]
 
 [tool.setuptools.packages.find]
 include = ["midplane*"]
 
 [tool.setuptools.package-data]
-midplane = ["gateway/roster.json", "prompts/*.md", "connectors/*.yaml", "agents/website/data/*.yaml"]
+midplane = ["gateway/roster.json", "prompts/*.md", "connectors/*.yaml", "agents/website/data/*.yaml", "retrieval/connectors.yaml", "integrations/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
