@@ -60,6 +60,7 @@ Writes `train.jsonl` and `eval.jsonl` in that same JSONL shape. The split is a d
 | [Gateway API v0](docs/api/gateway-v0.md) | The HTTP contract an iOS app can build against, including auth v0 and the iOS checklist |
 | [Episode flywheel v0](docs/architecture/episode-flywheel.md) | Postgres episodes, heuristic score, JSONL export, and `GET /v1/episodes` |
 | [Schema agent](docs/architecture/schema-agent.md) | Schema and connector registries, utilization plans, and the schema-agent worker |
+| [Retrieval layer](docs/architecture/retrieval.md) | Local embedder, episode / schema / trace stores, chaining, and `POST /v1/retrieve` |
 | [90-day tracker](docs/plan/90-day-tracker.md) | Placeholder milestones. Replace the rows from `dejavu_90day_plan.xlsx` |
 
 ## How to read
