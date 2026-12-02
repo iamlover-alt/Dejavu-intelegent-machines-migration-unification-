@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+Thumbs.db
+*.partial
+# Local trial exports (never use dist/, build/, out/, or target/)
+exports/
+scratch/
