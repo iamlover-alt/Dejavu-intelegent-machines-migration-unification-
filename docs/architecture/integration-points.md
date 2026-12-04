@@ -102,6 +102,8 @@ A consent-gated step declares its subject or subjects and its scope before the g
 
 Owner decision 2026-11-28: block until consent is recorded. William chose this directly in Platform Architect's chat. `CLEARANCE_CONSENT_MODE` defaults to `block`, and a request cannot set another mode. A missing consent skips that step and the steps after it. A rejected approval is also `skipped`. `warn` is allowed only when `MIDPLANE_ENV=test`. Outside test, startup refuses it, and a read of the setting treats it as `block` and logs an error. When a recorder is configured and the setting is `warn`, a missing record does not hold the step. It is not the operating mode. No recorder still holds the step. The test recorder matches agent, subject, and scope together with the step digest.
 
+The store-backed recorder is specified in [consent-recorder.md](consent-recorder.md). When that recorder is passed in, every identified subject needs an active row for the step modality, the desk, and the declared use. Evidence is an opaque reference and a sha256 digest, not the document, and the row does not authorize training or export. The graph does not construct a recorder. No consent write route is exposed.
+
 Gates enforce only once a transport sends execute (`transport_executes`). A run that never executes reports `not_executed` and `gate_status` `not_enforced`. It does not report `completed`. Recording a plan with the fake adapter does not open an approval and does not hold a consent desk. Each gated action on a step gets its own approval.
 
 Clearance keeps the workflow, the catalog, and the presets.

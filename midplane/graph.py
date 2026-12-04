@@ -289,6 +289,7 @@ class GraphDeps:
     clearance: object | None = None
     approvals: object | None = None
     approvals_enabled: bool = False
+    consent_recorder: object | None = None
     nodeos: object | None = None
     nodeos_enabled: bool = False
     ops: object | None = None
@@ -808,6 +809,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             approvals=deps.approvals,
             approvals_enabled=deps.approvals_enabled,
             client_id=str(task.get("client_id") or "local"),
+            recorder=deps.consent_recorder,
         )
         if execution.error:
             node_outcome = "error"
@@ -886,6 +888,7 @@ def _start_run(
     clearance=None,
     approvals=None,
     approvals_enabled: bool | None = None,
+    consent_recorder=None,
     nodeos=None,
     nodeos_enabled: bool | None = None,
     ops=None,
@@ -933,6 +936,7 @@ def _start_run(
         clearance=clearance if clearance is not None else FakeClearanceAdapter(),
         approvals=approvals,
         approvals_enabled=approvals_enabled_from_env() if approvals_enabled is None else approvals_enabled,
+        consent_recorder=consent_recorder,
         nodeos=nodeos if nodeos is not None else FakeNodeOSField(),
         nodeos_enabled=nodeos_enabled_from_env() if nodeos_enabled is None else nodeos_enabled,
         ops=ops,
@@ -993,6 +997,7 @@ def run_review(
     clearance=None,
     approvals=None,
     approvals_enabled: bool | None = None,
+    consent_recorder=None,
     nodeos=None,
     nodeos_enabled: bool | None = None,
     ops=None,
@@ -1023,6 +1028,7 @@ def run_review(
         clearance=clearance,
         approvals=approvals,
         approvals_enabled=approvals_enabled,
+        consent_recorder=consent_recorder,
         nodeos=nodeos,
         nodeos_enabled=nodeos_enabled,
         ops=ops,
@@ -1058,6 +1064,7 @@ def stream_review(
     clearance=None,
     approvals=None,
     approvals_enabled: bool | None = None,
+    consent_recorder=None,
     nodeos=None,
     nodeos_enabled: bool | None = None,
     ops=None,
@@ -1094,6 +1101,7 @@ def stream_review(
         clearance=clearance,
         approvals=approvals,
         approvals_enabled=approvals_enabled,
+        consent_recorder=consent_recorder,
         nodeos=nodeos,
         nodeos_enabled=nodeos_enabled,
         ops=ops,
