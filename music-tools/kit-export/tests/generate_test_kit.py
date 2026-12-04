@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Build a synthetic drum kit for kit-export tests and manual trials.
 
-Creates nested WAV/AIFF one-shots at mixed rates and bit depths, plus a text
-MIDI map, README, and an extra notes file. Requires SoX and/or ffmpeg.
+Every one-shot is 24-bit PCM WAV at 44.1 kHz, the storefront source of truth.
+Also writes a Standard MIDI file at the kit root, another MIDI file in a
+subfolder (the exporter must flatten it), a text MIDI map, a README, and notes.
+
+Requires SoX and/or ffmpeg.
 """
 from __future__ import annotations
 
@@ -157,6 +160,38 @@ def write_audio(
         )
 
 
+def minimal_midi_bytes(note: int = 36) -> bytes:
+    """A tiny format-0 Standard MIDI file (MThd + one note)."""
+    note &= 0x7F
+    events = bytes(
+        [
+            0x00,
+            0xFF,
+            0x51,
+            0x03,
+            0x07,
+            0xA1,
+            0x20,  # tempo 500000 us/quarter
+            0x00,
+            0x90,
+            note,
+            64,  # note on
+            0x60,
+            0x80,
+            note,
+            0,  # note off
+            0x00,
+            0xFF,
+            0x2F,
+            0x00,  # end of track
+        ]
+    )
+    header = b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big")
+    header += (1).to_bytes(2, "big") + (96).to_bytes(2, "big")
+    track = b"MTrk" + len(events).to_bytes(4, "big") + events
+    return header + track
+
+
 README_TEXT = """# Synthetic Test Kit
 
 This is a fake README for kit-export tests. Do not edit during a test run.
@@ -179,70 +214,40 @@ NOTES_TEXT = "Session notes (other text file). Gain staging: peaks at -8 dBFS.\n
 
 
 def generate_test_kit(dest: Path, *, prefer: str = "auto") -> Path:
-    """Write a complete synthetic kit into dest and return dest."""
+    """Write a complete synthetic kit into dest and return dest.
+
+    All one-shots are 24-bit / 44.1 kHz PCM WAV so the exporter can keep
+    that variant as a bit-identical copy. Channels still vary. One filename
+    uses an uppercase .WAV suffix.
+    """
     dest = dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "README.md").write_text(README_TEXT, encoding="utf-8")
     (dest / "MIDI_Map.txt").write_text(MIDI_MAP_TEXT, encoding="utf-8")
     (dest / "notes.txt").write_text(NOTES_TEXT, encoding="utf-8")
+    (dest / "SyntheticKit.mid").write_bytes(minimal_midi_bytes(36))
+    (dest / "extra").mkdir(exist_ok=True)
+    (dest / "extra" / "drums.mid").write_bytes(minimal_midi_bytes(38))
 
-    # Mixed rates, depths, channels, and containers — including an uppercase .WAV.
-    write_audio(
-        dest / "Kicks" / "kick_01.wav",
-        bits=16,
-        rate=44100,
-        channels=1,
-        seconds=0.20,
-        freq=60,
-        prefer=prefer,
-    )
-    write_audio(
-        dest / "Kicks" / "kick_02.aiff",
-        bits=24,
-        rate=48000,
-        channels=2,
-        seconds=0.18,
-        freq=55,
-        prefer=prefer,
-    )
-    write_audio(
-        dest / "Snares" / "snare_01.WAV",
-        bits=24,
-        rate=96000,
-        channels=1,
-        seconds=0.15,
-        freq=200,
-        prefer=prefer,
-    )
-    write_audio(
-        dest / "Snares" / "snare_02.aif",
-        bits=16,
-        rate=44100,
-        channels=1,
-        seconds=0.12,
-        freq=180,
-        prefer=prefer,
-    )
-    write_audio(
-        dest / "Hats" / "hat_open.wav",
-        bits=32,
-        rate=48000,
-        channels=1,
-        seconds=0.25,
-        freq=8000,
-        encoding="float",
-        prefer=prefer,
-    )
-    write_audio(
-        dest / "Hats" / "hat_closed.aiff",
-        bits=32,
-        rate=96000,
-        channels=2,
-        seconds=0.08,
-        freq=9000,
-        encoding="float",
-        prefer=prefer,
-    )
+    specs = [
+        ("Kicks/kick_01.wav", 1, 0.20, 60.0),
+        ("Kicks/kick_02.wav", 2, 0.18, 55.0),
+        ("Snares/snare_01.WAV", 1, 0.15, 200.0),
+        ("Snares/snare_02.wav", 1, 0.12, 180.0),
+        ("Hats/hat_open.wav", 1, 0.25, 8000.0),
+        ("Hats/hat_closed.wav", 2, 0.08, 9000.0),
+    ]
+    for rel, channels, seconds, freq in specs:
+        write_audio(
+            dest / rel,
+            bits=24,
+            rate=44100,
+            channels=channels,
+            seconds=seconds,
+            freq=freq,
+            encoding="pcm",
+            prefer=prefer,
+        )
     return dest
 
 
@@ -263,6 +268,9 @@ EXPECTED_CHANNELS = {
     "Snares/snare_01.wav": 1,
     "Snares/snare_02.wav": 1,
 }
+
+# Basename at the kit root after flatten. Source of drums.mid is extra/drums.mid.
+EXPECTED_MIDI_ROOT_NAMES = ["SyntheticKit.mid", "drums.mid"]
 
 
 def main(argv: list[str] | None = None) -> int:
