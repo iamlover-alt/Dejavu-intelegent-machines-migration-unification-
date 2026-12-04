@@ -210,6 +210,40 @@ final class LiveMidplaneClientTests: XCTestCase {
         XCTAssertEqual(payload.status, .succeeded)
     }
 
+    func testRunNotExecutedEndsTheStreamAndDoesNotReadLaterFrames() async throws {
+        let sse = """
+        id: 4
+        event: run.not_executed
+        data: {"at":"2026-11-25T00:00:00Z","episode_id":null,"run_id":"run-1","status":"not_executed"}
+
+        id: 5
+        event: run.completed
+        data: {"at":"2026-11-25T00:00:00Z","episode_id":"ep-1","run_id":"run-1","status":"succeeded"}
+
+        """
+        let transport = ScriptedTransport { _, _ in
+            (200, Data(sse.utf8), "text/event-stream")
+        }
+        let client = LiveMidplaneClient(keyStore: InMemoryAPIKeyStore(key: "secret-token"), transport: transport)
+        var events: [RunStreamEvent] = []
+        for try await event in await client.runEvents(id: "run-1", lastEventID: "3") {
+            events.append(event)
+        }
+        XCTAssertEqual(events.map(\.name), ["run.not_executed"])
+        let frame = try XCTUnwrap(events.first)
+        let decoded = try XCTUnwrap(RunEventDecoder.decode(name: frame.name, data: frame.data))
+        guard case .runNotExecuted(let payload) = decoded else {
+            return XCTFail("expected run.not_executed")
+        }
+        XCTAssertEqual(payload.status, .notExecuted)
+        XCTAssertNil(payload.episodeId)
+        XCTAssertTrue(decoded.isTerminal)
+        let recorded = await transport.requests
+        XCTAssertEqual(recorded.count, 1)
+        let header = recorded.first?.headerFields[HTTPField.Name("Last-Event-ID")!]
+        XCTAssertEqual(header, "3")
+    }
+
     func testMissingKeyFailsBeforeTheTransport() async {
         let transport = ScriptedTransport { _, _ in
             XCTFail("transport should not be called")

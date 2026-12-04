@@ -296,14 +296,18 @@ public enum RunDetailReducer {
     private static func apply(_ event: RunStreamEvent, to state: inout RunDetailState) {
         switch RunEventDecoder.decode(name: event.name, data: event.data) {
         case .runStarted, .nodeStarted, .nodeCompleted:
-            if state.status != "succeeded" && state.status != "failed" {
+            if !RunStatusLabel.isTerminal(state.status) {
                 state.status = "running"
             }
         case .runCompleted(let payload):
-            state.status = "succeeded"
+            state.status = payload.status.rawValue
             state.episodeID = payload.episodeId ?? state.episodeID
+        case .runNotExecuted(let payload):
+            state.status = payload.status.rawValue
+            state.episodeID = payload.episodeId ?? state.episodeID
+            state.runError = nil
         case .runFailed(let payload):
-            state.status = "failed"
+            state.status = payload.status.rawValue
             state.episodeID = payload.episodeId ?? state.episodeID
             state.runError = payload.error ?? state.runError
         case nil:
@@ -327,6 +331,9 @@ public enum RunDetailLoader {
                     let stream = await client.runEvents(id: runID, lastEventID: lastEventID)
                     for try await event in stream {
                         continuation.yield(.event(event))
+                        if RunEventDecoder.isTerminal(event) {
+                            break
+                        }
                     }
                     let refreshed = try await client.getRun(id: runID)
                     continuation.yield(.snapshot(refreshed))
