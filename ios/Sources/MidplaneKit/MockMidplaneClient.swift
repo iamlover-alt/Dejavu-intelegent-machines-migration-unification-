@@ -4,6 +4,9 @@ import OpenAPIRuntime
 
 /// In-process stand-in for the gateway. Fixture data follows the YAML and the
 /// roster in `midplane/gateway/roster.json`. It does not open a network connection.
+///
+/// A diff containing `force-not-executed` ends in `not_executed`. A diff containing
+/// `force-fail` ends in `failed`. Any other diff ends in `succeeded`.
 public actor MockMidplaneClient: MidplaneClient {
     public var eventDelayNanoseconds: UInt64
 
@@ -136,6 +139,9 @@ public actor MockMidplaneClient: MidplaneClient {
                         }
                         self.advance(runID: id, event: event)
                         continuation.yield(event)
+                        if RunEventDecoder.isTerminal(event) {
+                            break
+                        }
                     }
                     continuation.finish()
                 } catch is CancellationError {
@@ -167,7 +173,7 @@ public actor MockMidplaneClient: MidplaneClient {
         run.yielded += 1
         switch RunEventDecoder.decode(name: event.name, data: event.data) {
         case .runStarted, .nodeStarted, .nodeCompleted:
-            if run.status != .succeeded && run.status != .failed {
+            if !RunStatusLabel.isTerminal(run.status) {
                 run.status = .running
             }
         case .runCompleted(let payload):
@@ -175,6 +181,18 @@ public actor MockMidplaneClient: MidplaneClient {
             run.episodeID = payload.episodeId ?? runID
             if let episodeID = run.episodeID {
                 episodes[episodeID] = Self.episode(runID: runID, episodeID: episodeID, run: run)
+            }
+        case .runNotExecuted(let payload):
+            run.status = .notExecuted
+            run.errorMessage = nil
+            run.episodeID = payload.episodeId
+            if let episodeID = payload.episodeId {
+                episodes[episodeID] = Self.episode(
+                    runID: runID,
+                    episodeID: episodeID,
+                    run: run,
+                    outcome: "not_executed"
+                )
             }
         case .runFailed(let payload):
             run.status = .failed
@@ -266,8 +284,13 @@ public actor MockMidplaneClient: MidplaneClient {
                 #"{"at":"\#(stamp)","node":"\#(node)","status":"completed"}"#
             )
         }
-        let failed = diff.lowercased().contains("force-fail")
-        if failed {
+        let lowered = diff.lowercased()
+        if lowered.contains("force-not-executed") {
+            frame(
+                "run.not_executed",
+                #"{"at":"\#(stamp)","episode_id":"\#(runID)","run_id":"\#(runID)","status":"not_executed"}"#
+            )
+        } else if lowered.contains("force-fail") {
             frame(
                 "run.failed",
                 #"{"at":"\#(stamp)","episode_id":null,"error":"The graph run finished with outcome=error.","run_id":"\#(runID)","status":"failed"}"#
@@ -284,15 +307,18 @@ public actor MockMidplaneClient: MidplaneClient {
     private static func episode(
         runID: String,
         episodeID: String,
-        run: FixtureRun
+        run: FixtureRun,
+        outcome: String = "success"
     ) -> Components.Schemas.EpisodeResponse {
         let blocked = run.diff.lowercased().contains("password") || run.diff.lowercased().contains("secret")
         let finding = blocked
             ? #"{"detail":"Sensitive or unsafe pattern in an added line.","ref":"diff","severity":"block"}"#
             : #"{"detail":"No blocking issues in the added lines.","ref":"diff","severity":"info"}"#
-        let outputs = """
-        {"confidence":0.9,"findings":[\(finding)],"summary":"Fixture review."}
-        """
+        let outputs = outcome == "not_executed"
+            ? #"{"summary":"The transport did not execute the run."}"#
+            : """
+            {"confidence":0.9,"findings":[\(finding)],"summary":"Fixture review."}
+            """
         let inputs = """
         {"diff":\(jsonString(run.diff)),"instructions":\(jsonString(run.instructions)),"repo":\(jsonString(run.repo))}
         """
@@ -317,7 +343,7 @@ public actor MockMidplaneClient: MidplaneClient {
             outputs: .init(additionalProperties: object(outputs)),
             cost: .init(additionalProperties: object(cost)),
             latencyMs: 1280,
-            outcome: "success",
+            outcome: outcome,
             qualityScore: 0.5,
             scoreVersion: "heuristic-v0",
             createdAt: "2026-11-25T00:00:00.000000Z",
