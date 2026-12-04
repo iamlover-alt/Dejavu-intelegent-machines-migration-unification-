@@ -15,6 +15,9 @@ dependencies = [
   "pydantic==2.12.5",
   "numpy==2.2.6",
   "PyYAML==6.0.4",
+  # fastapi 0.165 calls opentelemetry.logs.get_logger with positional arguments.
+  # 1.46 made those keyword-only and breaks every gateway request (and CI).
+  "opentelemetry-api>=1.44.0,<1.46",
 ]
 
 [project.optional-dependencies]
