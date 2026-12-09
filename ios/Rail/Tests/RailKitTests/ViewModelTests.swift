@@ -189,9 +189,38 @@ final class ViewModelTests: XCTestCase {
         let actions = await RailSignInLoader.submit(state, client: client, mobileTokenExchangeEnabled: true)
         state = actions.reduce(state, RailSignInReducer.reduce)
         XCTAssertEqual(state.step, .failed)
-        XCTAssertEqual(state.failure?.code, "invalid_link")
+        XCTAssertEqual(state.failure?.code, "invalid_code")
+        XCTAssertEqual(state.failure?.statusCode, 401)
+        XCTAssertEqual(state.failure?.message, "That code is wrong or has expired. Check the 6 digits, or ask for a new code.")
         XCTAssertNil(state.token)
         XCTAssertNil(state.proposedMessage)
+    }
+
+    func testSignInRateLimitMessage() async {
+        let client = MockRailClient()
+        var state = RailSignInState.empty
+        state = RailSignInReducer.reduce(state, .editEmail("jordan.hale@rail.test"))
+        state = RailSignInReducer.reduce(state, .editCode("000000"))
+        for _ in 0..<5 {
+            _ = await RailSignInLoader.submit(state, client: client, mobileTokenExchangeEnabled: true)
+        }
+        let actions = await RailSignInLoader.submit(state, client: client, mobileTokenExchangeEnabled: true)
+        state = actions.reduce(state, RailSignInReducer.reduce)
+        XCTAssertEqual(state.failure?.code, "rate_limited")
+        XCTAssertEqual(state.failure?.statusCode, 429)
+        XCTAssertEqual(state.failure?.message, "Too many attempts. Wait a few minutes, then try again.")
+    }
+
+    func testSignInWithABlankDeviceNameStillSucceeds() async {
+        let client = MockRailClient()
+        var state = RailSignInState.empty
+        state = RailSignInReducer.reduce(state, .editEmail("jordan.hale@rail.test"))
+        state = RailSignInReducer.reduce(state, .editCode(MockRailClient.exampleCode))
+        state = RailSignInReducer.reduce(state, .editDeviceName("   "))
+        let actions = await RailSignInLoader.submit(state, client: client, mobileTokenExchangeEnabled: true)
+        state = actions.reduce(state, RailSignInReducer.reduce)
+        XCTAssertEqual(state.token, MockRailClient.mockToken)
+        XCTAssertNil(state.failure)
     }
 }
 
@@ -222,7 +251,7 @@ private final class ScriptedRailClient: RailClient, @unchecked Sendable {
         throw RailFailure(statusCode: nil, code: nil, message: "unset")
     }
 
-    func createMobileToken(email: String, code: String, deviceName: String) async throws -> Components.Schemas.MobileTokenData {
+    func createMobileToken(email: String, code: String, deviceName: String?) async throws -> Components.Schemas.MobileTokenData {
         throw RailFailure(statusCode: nil, code: nil, message: "unset")
     }
 

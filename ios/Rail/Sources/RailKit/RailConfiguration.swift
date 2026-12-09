@@ -10,7 +10,8 @@ public struct RailConfiguration: Sendable, Equatable {
 
     public var baseURL: URL
 
-    /// `POST /api/auth/mobile-token` is tagged `x-status: proposed` and is not built.
+    /// POST /api/auth/mobile-token is tagged x-status: pending-merge. It is built on ops-hub PR #1,
+    /// which is not merged or deployed, so the live server does not serve it yet.
     /// While this is false, the live client does not call it.
     public var mobileTokenExchangeEnabled: Bool
 
