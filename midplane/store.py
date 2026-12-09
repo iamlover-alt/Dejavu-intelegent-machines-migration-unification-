@@ -1,7 +1,8 @@
 """Episode persistence.
 
-Tests and the default CLI use SQLite. Postgres DDL lives in
-migrations/001_episodes.sql.
+Tests and the default CLI use SQLite. Opening a store applies episode_schema.sql.
+migrations/001_episodes.sql and migrations/003_episode_indexes.sql are the
+historical chain and match that file.
 
 RECONCILE with episode_schema.sql and episode_example.json. Names here follow
 the illustrative table in docs/architecture/first-slice.md.
@@ -18,12 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, Sequence
 
-from midplane.ddl import (
-    POSTGRES_EPISODE_INDEX_DDL,
-    POSTGRES_EPISODES_DDL,
-    SQLITE_EPISODE_INDEX_DDL,
-    SQLITE_EPISODES_DDL,
-)
+from midplane.episode_schema import apply_episode_schema
 
 EPISODE_COLUMNS = (
     "run_id",
@@ -217,19 +213,7 @@ class SqliteEpisodeStore:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.executescript(SQLITE_EPISODES_DDL)
-        self._ensure_export_columns()
-        self._conn.executescript(SQLITE_EPISODE_INDEX_DDL)
-        self._conn.commit()
-
-    def _ensure_export_columns(self) -> None:
-        present = {row[1] for row in self._conn.execute("pragma table_info(episodes)")}
-        if "score_version" not in present:
-            self._conn.execute(
-                "alter table episodes add column score_version text not null default 'stub-v0'"
-            )
-        if "created_at" not in present:
-            self._conn.execute("alter table episodes add column created_at text not null default ''")
+        apply_episode_schema(self._conn, "sqlite")
 
     def close(self) -> None:
         self._conn.close()
@@ -302,7 +286,8 @@ class SqliteEpisodeStore:
 class PostgresEpisodeStore:
     """Postgres store. Requires the optional `postgres` extra (`psycopg`).
 
-    Applies migrations/001_episodes.sql semantics via the packaged DDL.
+    Applies episode_schema.sql. migrations/001_episodes.sql and
+    migrations/003_episode_indexes.sql remain the historical chain.
     """
 
     def __init__(self, dsn: str) -> None:
@@ -314,12 +299,7 @@ class PostgresEpisodeStore:
             ) from exc
         self.dsn = dsn
         self._conn = psycopg.connect(dsn)
-        for script in (POSTGRES_EPISODES_DDL, POSTGRES_EPISODE_INDEX_DDL):
-            for statement in script.split(";"):
-                sql = statement.strip()
-                if sql:
-                    self._conn.execute(sql)
-        self._conn.commit()
+        apply_episode_schema(self._conn, "postgres")
 
     def close(self) -> None:
         self._conn.close()

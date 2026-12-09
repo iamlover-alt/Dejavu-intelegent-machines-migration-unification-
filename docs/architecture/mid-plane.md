@@ -265,8 +265,8 @@ Questions the named artifacts are expected to close. Do not answer them by expan
 | --- | --- | --- |
 | 1 | Frozen state fields, reducers, and checkpointer backend | `langgraph_state_management.md` |
 | 2 | Node-level control flow where it differs from the loop in this doc | `langgraph_nodes_pseudocode.py` |
-| 3 | `episodes` columns, types, uniqueness, and the example payload | `episode_schema.sql`, `episode_example.json` |
-| 4 | Quality-score scale, and where judge reasoning is stored | `episode_schema.sql` |
+| 3 | `episodes` columns, types, uniqueness, and the example payload | Resolved for the current row in the [episode schema](episode-schema.md). `episode_schema.sql` and `episode_example.json` are checked in. |
+| 4 | Quality-score scale, and where judge reasoning is stored | The scale is a float in `[0, 1]`, with `1.0` reserved. The column has no SQL check. Where judge reasoning is stored is still open. See the [episode schema](episode-schema.md). |
 | 5 | Canonical guild roles and prompt text | `dev_guild_prompt_templates.md` |
 | 6 | Trading control API, limit values, paper-mode flag, kill switch | `trading_control_service_spec.md`, `trading_risk_mitigation.md` |
 | 7 | Which risks block any real-money path | `risk_register.md` |
