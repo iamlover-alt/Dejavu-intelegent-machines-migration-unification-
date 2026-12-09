@@ -17,7 +17,17 @@ The iOS client treats `ios/Rail/openapi/rail-openapi.yaml` as the contract. The 
 ## Still open
 
 - Approve's body is optional and `note` has no `minLength`. Are an omitted body, `{}`, and `{ "note": "" }` all accepted?
-- The email step does not call the built `POST /api/auth/magic-link`, because the 6-digit redeem (`POST /api/auth/mobile-token`) is still proposed and the app leaves that call off. Should the email step send the magic link now, or wait until the redeem exists?
+- The email step does not call the built `POST /api/auth/magic-link`. The 6-digit redeem (`POST /api/auth/mobile-token`) now exists in ops-hub PR #1 (`feat/mobile-token`, https://cursor.com/codebase/william-peterson/ops-hub/pull/1). That PR is unmerged and not deployed. The app still leaves that call off until Neutral Ops publishes an updated `rail-openapi.yaml` with the route marked built. Should the email step send the magic link now, or wait for that published redeem?
+
+## Drift from ops-hub PR #1 (needs Neutral Ops to republish the spec)
+
+ops-hub PR #1 builds `POST /api/auth/mobile-token`. The body is `{ email, code, device_name? }`. A 201 returns `{ "data": { "token", "tokenId", "user" } }`. Revocation stays `DELETE /api/sessions/{id}`. Bearer with that token authenticates on the existing Cookie-or-Bearer routes. The vendored spec is unchanged. This PR does not add CORS. Native URLSession calls are not subject to CORS, so that follow-up is not a blocker for the iOS app.
+
+- `createMobileToken` is still `x-status: proposed`, and the description says "Proposed (not built)". When will the published spec mark this route built?
+- `MobileTokenRequest` has `required: [email, code, device_name]`. The PR makes `device_name` optional and falls back to the `User-Agent`. Should `device_name` leave `required`?
+- The vendored responses for this operation are 201, 400 `invalid_link` (invalid or expired code), 403 `inactive`, and 429 `rate_limited`. There is no 401. The PR returns 400 `invalid_body` or `invalid_json` for bad input, 401 `invalid_code` for a wrong, expired, or used code (an unknown email gets the same body), 403 `inactive`, and 429 `rate_limited` after 5 counted failures. Will the republished spec replace 400 `invalid_link` with 401 `invalid_code` and document 400 as bad input?
+- Should the iOS client treat 401 `invalid_code` and 429 `rate_limited` as the code-entry errors?
+- `GET /api/sessions` sets `current: true` only for the cookie session. A Bearer caller gets `current: false` on every row, and the PR keeps that, so a mobile client should keep `tokenId`. Will `GET /api/sessions` ever mark a bearer session current?
 
 ## Generator input, not a contract change
 
