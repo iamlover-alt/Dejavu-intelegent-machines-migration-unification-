@@ -191,23 +191,33 @@ public actor MockRailClient: RailClient {
     public func createMobileToken(
         email: String,
         code: String,
-        deviceName: String
+        deviceName: String?
     ) async throws -> Components.Schemas.MobileTokenData {
         mobileTokenCalls += 1
-        let trimmedDevice = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedDevice.isEmpty {
-            throw RailFailure(statusCode: 400, code: "invalid_body", message: "device_name is required.")
-        }
-        if email.caseInsensitiveCompare("inactive.person@rail.test") == .orderedSame {
-            throw RailFailure(statusCode: 403, code: "inactive", message: "This account is not active.")
+        // device_name is optional, so a nil or blank value is accepted.
+        let normalizedCode = code.filter { !$0.isWhitespace }
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A missing email or a code that is not six digits is 400 invalid_body, and is not counted as an attempt.
+        if trimmedEmail.isEmpty || normalizedCode.range(of: #"^\d{6}$"#, options: .regularExpression) == nil {
+            throw RailFailure(statusCode: 400, code: "invalid_body", message: "Email and a 6-digit code are required.")
         }
         if failedCodes >= 5 {
-            throw RailFailure(statusCode: 429, code: "rate_limited", message: "Too many attempts.")
+            throw RailFailure(
+                statusCode: 429,
+                code: "rate_limited",
+                message: "Too many sign-in attempts. Wait a few minutes and try again."
+            )
         }
-        let codeMatches = code == Self.exampleCode && email.caseInsensitiveCompare(RailFixtures.jordan.email) == .orderedSame
-        guard code.range(of: #"^\d{6}$"#, options: .regularExpression) != nil, codeMatches else {
+        let inactive = trimmedEmail.caseInsensitiveCompare("inactive.person@rail.test") == .orderedSame
+        let knownEmail = inactive || trimmedEmail.caseInsensitiveCompare(RailFixtures.jordan.email) == .orderedSame
+        // An unknown email and a wrong code return the same 401 invalid_code.
+        guard knownEmail, normalizedCode == Self.exampleCode else {
             failedCodes += 1
-            throw RailFailure(statusCode: 400, code: "invalid_link", message: "That code is invalid or expired.")
+            throw RailFailure(statusCode: 401, code: "invalid_code", message: "That code is invalid or has expired.")
+        }
+        // 403 inactive is returned only after the code matches.
+        if inactive {
+            throw RailFailure(statusCode: 403, code: "inactive", message: "This account is not active.")
         }
         return Components.Schemas.MobileTokenData(
             token: Self.mockToken,

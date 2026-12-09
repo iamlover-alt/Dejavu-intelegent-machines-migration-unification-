@@ -148,22 +148,26 @@ public final class LiveRailClient: RailClient, @unchecked Sendable {
     public func createMobileToken(
         email: String,
         code: String,
-        deviceName: String
+        deviceName: String?
     ) async throws -> Components.Schemas.MobileTokenData {
         guard configuration.mobileTokenExchangeEnabled else {
-            log.log("createMobileToken skipped proposed")
+            log.log("createMobileToken skipped, exchange flag is off")
             throw ProposedOperation.mobileToken
         }
         let output = try await unwrapping {
             try await client.createMobileToken(
-                .init(body: .json(.init(email: email, code: code, deviceName: deviceName)))
+                .init(body: .json(.init(email: email, code: code, deviceName: Self.optionalDeviceName(deviceName))))
             )
         }
         switch output {
         case .created(let created):
             return try created.body.json.data
         case .badRequest(let response):
+            // 400 invalid_body (or invalid_json).
             try fail(400, try response.body.json)
+        case .unauthorized(let response):
+            // 401 invalid_code: wrong, expired, or already-used code, or an email not on the roster.
+            try fail(401, try response.body.json)
         case .forbidden(let response):
             try fail(403, try response.body.json)
         case .tooManyRequests(let response):
@@ -171,6 +175,14 @@ public final class LiveRailClient: RailClient, @unchecked Sendable {
         case .undocumented(let statusCode, let payload):
             try await failUndocumented(statusCode, payload)
         }
+    }
+
+    /// device_name is optional. A blank value is omitted so the server falls back to the User-Agent.
+    private static func optionalDeviceName(_ name: String?) -> String? {
+        guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private func fail(_ status: Int, _ envelope: Components.Schemas.ErrorEnvelope) throws -> Never {

@@ -24,6 +24,13 @@ final class ContractDecodingTests: XCTestCase {
         XCTAssertEqual(decoded.deviceName, "William's iPhone")
     }
 
+    func testMobileTokenRequestWithoutDeviceName() throws {
+        let json = #"{"email":"alex.nguyen@rail.test","code":"482193"}"#
+        let decoded = try JSONDecoder().decode(Components.Schemas.MobileTokenRequest.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.code, "482193")
+        XCTAssertNil(decoded.deviceName)
+    }
+
     func testCreateRequestExample() throws {
         let json = """
         {"title":"Badge for the studio","description":"Two contractors need 4th floor access on Monday.","category":"FACILITIES","priority":"HIGH","requesterName":"Alex Nguyen","requesterEmail":"alex.nguyen@rail.test","dueDate":"2026-11-24","approvalRequired":false}
