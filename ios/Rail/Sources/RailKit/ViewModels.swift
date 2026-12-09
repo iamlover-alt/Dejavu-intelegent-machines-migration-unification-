@@ -66,27 +66,11 @@ public enum RailQueueLoader {
             let envelope = try await client.listRequests(lane: .desk, page: page, pageSize: RailQueueState.pageSize)
             actions.append(.loaded(envelope.data, page: envelope.meta.page, total: envelope.meta.total, appending: appending))
         } catch let failure as RailFailure {
-            actions.append(.failed(signInFailure(failure)))
+            actions.append(.failed(failure))
         } catch {
             actions.append(.failed(RailFailure(statusCode: nil, code: nil, message: error.localizedDescription)))
         }
         return actions
-    }
-
-    /// Plain wording for the sign-in screen. The status code and the Rail error code are kept.
-    static func signInFailure(_ failure: RailFailure) -> RailFailure {
-        var shown = failure
-        switch failure.code {
-        case "invalid_code":
-            shown.message = "That code is wrong or has expired. Check the 6 digits, or ask for a new code."
-        case "invalid_body":
-            shown.message = "Enter your email and the 6-digit code."
-        case "rate_limited":
-            shown.message = "Too many attempts. Wait a few minutes, then try again."
-        default:
-            break
-        }
-        return shown
     }
 }
 
@@ -548,10 +532,26 @@ public enum RailSignInLoader {
         } catch let proposed as ProposedOperation {
             actions.append(.proposed(proposed.message))
         } catch let failure as RailFailure {
-            actions.append(.failed(failure))
+            actions.append(.failed(signInFailure(failure)))
         } catch {
             actions.append(.failed(RailFailure(statusCode: nil, code: nil, message: error.localizedDescription)))
         }
         return actions
+    }
+
+    /// Plain wording for the sign-in screen. The status code and the Rail error code are kept.
+    static func signInFailure(_ failure: RailFailure) -> RailFailure {
+        var shown = failure
+        switch failure.code {
+        case "invalid_code":
+            shown.message = "That code is wrong or has expired. Check the 6 digits, or ask for a new code."
+        case "invalid_body":
+            shown.message = "Enter your email and the 6-digit code."
+        case "rate_limited":
+            shown.message = "Too many attempts. Wait a few minutes, then try again."
+        default:
+            break
+        }
+        return shown
     }
 }
