@@ -10,7 +10,7 @@ The [first slice](first-slice.md) still owns the graph. The [gateway](../api/gat
 >
 > RECONCILE with `dev_guild_prompt_templates.md`
 
-`quality_score`, `score_version`, and `created_at` are guesses. If `episode_schema.sql` names or types them differently, that file wins and this code changes with it. The export `prompt` is reconstructed from the code-review inputs. If `dev_guild_prompt_templates.md` defines the training text, that template replaces `render_code_review_prompt` in the exporter.
+The checked-in contract is the [episode schema](episode-schema.md). `episode_schema.sql` and `episode_example.json` at the repository root are the table and the payload. `quality_score` is a float in `[0, 1]`. `score_version` records the scorer (`heuristic-v0` on new writes, `stub-v0` on rows that received the column through `ADD COLUMN`). `created_at` on new writes is UTC `YYYY-MM-DDTHH:MM:SS.ffffffZ`. The export `prompt` is still reconstructed from the code-review inputs. If `dev_guild_prompt_templates.md` defines the training text, that template replaces `render_code_review_prompt` in the exporter.
 
 ## Store
 
@@ -23,7 +23,7 @@ Connection order:
 3. `MIDPLANE_DATABASE_URL`.
 4. `sqlite:///midplane_episodes.sqlite`.
 
-`migrations/001_episodes.sql` creates the table. `migrations/002_gateway.sql` creates API keys and runs. Indexes and the two new episode columns are `migrations/003_episode_indexes.sql`, because 002 was already taken:
+`episode_schema.sql` is the table of record and is what a store applies. `migrations/001_episodes.sql` is the original create. `migrations/002_gateway.sql` creates API keys and runs. Indexes and the two flywheel columns were added in `migrations/003_episode_indexes.sql`, because 002 was already taken. Those two episode migrations together match the canonical file:
 
 | Index | Supports |
 | --- | --- |

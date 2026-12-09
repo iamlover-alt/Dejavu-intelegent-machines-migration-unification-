@@ -2,7 +2,7 @@ FROM python:3.12.7-slim
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md episode_schema.sql episode_example.json ./
 COPY midplane ./midplane
 COPY migrations ./migrations
 COPY openapi ./openapi

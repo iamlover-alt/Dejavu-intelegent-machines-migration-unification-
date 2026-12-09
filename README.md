@@ -21,7 +21,7 @@ python -m midplane.run --diff path/to/change.diff
 
 The command prints the episode id. With no API key it uses the built-in fake model provider and writes episodes to `sqlite:///midplane_episodes.sqlite`. Override the database with `--database` or `MIDPLANE_DATABASE_URL` (`sqlite:///...` or `postgres://...`).
 
-`MIDPLANE_MODEL_PROVIDER=openai` or `anthropic` selects a real provider. Those modes read `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and they require `MIDPLANE_PRIMARY_MODEL` (optional `MIDPLANE_FALLBACK_MODEL`). Apply `migrations/001_episodes.sql` before using Postgres, and install the Postgres driver with `pip install -e ".[postgres]"`.
+`MIDPLANE_MODEL_PROVIDER=openai` or `anthropic` selects a real provider. Those modes read `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and they require `MIDPLANE_PRIMARY_MODEL` (optional `MIDPLANE_FALLBACK_MODEL`). Opening a store applies [`episode_schema.sql`](episode_schema.sql) (idempotent; it matches `migrations/001_episodes.sql` plus `migrations/003_episode_indexes.sql`). Install the Postgres driver with `pip install -e ".[postgres]"`. The contract is [the episode schema](docs/architecture/episode-schema.md).
 
 Routing thresholds, when you want to override the defaults: `MIDPLANE_MAX_COST`, `MIDPLANE_MAX_LATENCY_MS`, `MIDPLANE_MIN_CONFIDENCE`.
 
@@ -101,12 +101,12 @@ python -m pytest
 
 ## External artifacts
 
-The team already holds the artifacts below. They are the source of truth for the details they own. They are not vendored in this repository, so this README links only to documents that exist here. Where a section depends on an artifact, that section is marked `RECONCILE with <artifact>`, and the artifact wins over any illustrative snippet in these docs.
+The team already holds the artifacts below. They are the source of truth for the details they own. `episode_schema.sql` and `episode_example.json` are checked in at the repository root. The other artifacts are not vendored here. Where a section depends on an artifact, that section is marked `RECONCILE with <artifact>`, and the artifact wins over any illustrative snippet in these docs.
 
 | Artifact | What it owns |
 | --- | --- |
-| `episode_schema.sql` | The `episodes` table |
-| `episode_example.json` | The canonical episode payload |
+| [`episode_schema.sql`](episode_schema.sql) | The `episodes` table. Applied when a store opens. See the [episode schema](docs/architecture/episode-schema.md). |
+| [`episode_example.json`](episode_example.json) | The canonical episode payload |
 | `langgraph_nodes_pseudocode.py` | Node behavior |
 | `langgraph_state_management.md` | State fields and checkpointing |
 | `dev_guild_prompt_templates.md` | Guild role list and prompts |
