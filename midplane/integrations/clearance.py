@@ -293,12 +293,37 @@ def consent_wildcard(value: str) -> bool:
     return value.strip().lower() in _CONSENT_WILDCARDS
 
 
-def consent_declaration(flags: Mapping) -> tuple[tuple[str, ...], str, str | None, str | None]:
-    """Subject or subjects, one scope, and an optional modality. Not a consent record.
+def _declared_modalities(flags: Mapping) -> tuple[str, ...]:
+    """Modalities named on the step. ``modality`` and ``modalities`` are one set."""
 
-    Modality is ``face``, ``voice``, ``recording``, or ``likeness`` when the
-    step names one. A store-backed recorder requires it. The test double does
-    not. A wildcard is refused here, before any recorder is asked.
+    items: list[object] = []
+    raw_many = flags.get("modalities")
+    raw_one = flags.get("modality")
+    if isinstance(raw_many, str):
+        items.append(raw_many)
+    elif isinstance(raw_many, (list, tuple)):
+        items.extend(raw_many)
+    if isinstance(raw_one, (list, tuple)):
+        items.extend(raw_one)
+    elif raw_one is not None:
+        items.append(raw_one)
+    found: list[str] = []
+    for item in items:
+        text = str(item or "").strip().lower()
+        if text and text not in found:
+            found.append(text)
+    return tuple(found)
+
+
+def consent_declaration(
+    flags: Mapping,
+) -> tuple[tuple[str, ...], str, tuple[str, ...], str | None, str | None]:
+    """Subjects, one scope, the modality set, and the consent-text version.
+
+    The set is ``face``, ``voice``, ``recording``, and ``likeness`` as separate
+    types. A step may require more than one. A store-backed recorder requires
+    a row for every named type and the named text version. The test double
+    does not. A wildcard is refused here, before any recorder is asked.
     """
 
     raw = flags.get("subjects", flags.get("subject"))
@@ -309,19 +334,22 @@ def consent_declaration(flags: Mapping) -> tuple[tuple[str, ...], str, str | Non
     else:
         subjects = ()
     scope = str(flags.get("scope") or "").strip()
-    raw_modality = flags.get("modality")
-    if raw_modality is None or not str(raw_modality).strip():
-        modality = None
+    modalities = _declared_modalities(flags)
+    raw_version = flags.get("consent_text_version")
+    if raw_version is None or not str(raw_version).strip():
+        text_version = None
     else:
-        modality = str(raw_modality).strip().lower()
+        text_version = str(raw_version).strip()
     if not subjects or not scope:
-        return subjects, scope, modality, "a consent-gated step must declare its subject and scope"
+        return subjects, scope, modalities, text_version, "a consent-gated step must declare its subject and scope"
     wildcard = any(consent_wildcard(item) for item in subjects) or consent_wildcard(scope)
-    if modality is not None and consent_wildcard(modality):
+    if any(consent_wildcard(item) for item in modalities):
+        wildcard = True
+    if text_version is not None and consent_wildcard(text_version):
         wildcard = True
     if wildcard:
-        return subjects, scope, modality, "consent subject and scope cannot be a wildcard"
-    return subjects, scope, modality, None
+        return subjects, scope, modalities, text_version, "consent subject and scope cannot be a wildcard"
+    return subjects, scope, modalities, text_version, None
 
 
 class FakeConsentRecorder:
@@ -393,17 +421,27 @@ def _one_subject_matches(
     subject: str,
     scope: str,
     modality: str | None,
+    consent_text_version: str | None,
 ) -> bool:
     """Store recorders answer ``verify_for_step``. The test double stays digest-bound.
 
-    A store error, a wildcard, or a modality outside the four names does not
-    let the step through.
+    A store error, a wildcard, a missing text version, or a modality outside
+    the four names does not let the step through.
     """
 
     verify = getattr(recorder, "verify_for_step", None)
     if callable(verify):
         try:
-            return verify(agent_id=agent_id, subject=subject, scope=scope, modality=modality) is not None
+            return (
+                verify(
+                    agent_id=agent_id,
+                    subject=subject,
+                    scope=scope,
+                    modality=modality,
+                    consent_text_version=consent_text_version,
+                )
+                is not None
+            )
         except Exception:
             logger.exception("consent verify failed closed for %s", agent_id)
             return False
@@ -419,21 +457,27 @@ def _all_subjects_match(
     digest: str,
     subjects: tuple[str, ...],
     scope: str,
-    modality: str | None,
+    modalities: tuple[str, ...],
+    consent_text_version: str | None,
 ) -> bool:
+    """Every subject needs an active row for every required modality."""
+
     if recorder is None or not subjects:
         return False
+    required: tuple[str | None, ...] = modalities if modalities else (None,)
     matched = True
     for subject in subjects:
-        if not _one_subject_matches(
-            recorder,
-            agent_id=agent_id,
-            digest=digest,
-            subject=subject,
-            scope=scope,
-            modality=modality,
-        ):
-            matched = False
+        for modality in required:
+            if not _one_subject_matches(
+                recorder,
+                agent_id=agent_id,
+                digest=digest,
+                subject=subject,
+                scope=scope,
+                modality=modality,
+                consent_text_version=consent_text_version,
+            ):
+                matched = False
     return matched
 
 
@@ -514,7 +558,7 @@ def perform_clearance(
         else:
             step_state = "step_completed"
             if classification["needs_consent"]:
-                subjects, scope, modality, binding_error = consent_declaration(flags)
+                subjects, scope, modalities, text_version, binding_error = consent_declaration(flags)
                 if binding_error:
                     return _failed(events, recorded, f"{step.agent_id}: {binding_error}")
                 matched = _all_subjects_match(
@@ -523,7 +567,8 @@ def perform_clearance(
                     digest=digest,
                     subjects=subjects,
                     scope=scope,
-                    modality=modality,
+                    modalities=modalities,
+                    consent_text_version=text_version,
                 )
                 if not matched:
                     if recorder is None or mode == "block":

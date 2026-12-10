@@ -146,9 +146,13 @@ def consent_record_schema() -> dict:
         "evidence_ref": {"type": "string", "maxLength": 256, "x-audience": "internal"},
         "evidence_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "x-audience": "internal"},
         "jurisdiction_hint": {"type": "string", "x-audience": "internal"},
+        "consent_text_version": {"type": "string", "maxLength": 128, "x-audience": "internal"},
         "granted_at": {"type": "string", "x-audience": "internal"},
         "expires_at": {"type": ["string", "null"], "x-audience": "internal"},
         "revoked_at": {"type": ["string", "null"], "x-audience": "internal"},
+        "supersedes_id": {"type": ["string", "null"], "x-audience": "internal"},
+        "superseded_at": {"type": ["string", "null"], "x-audience": "internal"},
+        "superseded_by_id": {"type": ["string", "null"], "x-audience": "internal"},
         "recorded_by_role": {"type": "string", "x-audience": "internal"},
         "created_at": {"type": "string", "x-audience": "internal"},
     }

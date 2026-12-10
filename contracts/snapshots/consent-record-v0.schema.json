@@ -17,9 +17,13 @@
     "evidence_ref",
     "evidence_sha256",
     "jurisdiction_hint",
+    "consent_text_version",
     "granted_at",
     "expires_at",
     "revoked_at",
+    "supersedes_id",
+    "superseded_at",
+    "superseded_by_id",
     "recorded_by_role",
     "created_at"
   ],
@@ -107,6 +111,11 @@
       "type": "string",
       "x-audience": "internal"
     },
+    "consent_text_version": {
+      "type": "string",
+      "maxLength": 128,
+      "x-audience": "internal"
+    },
     "granted_at": {
       "type": "string",
       "x-audience": "internal"
@@ -119,6 +128,27 @@
       "x-audience": "internal"
     },
     "revoked_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-audience": "internal"
+    },
+    "supersedes_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-audience": "internal"
+    },
+    "superseded_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-audience": "internal"
+    },
+    "superseded_by_id": {
       "type": [
         "string",
         "null"

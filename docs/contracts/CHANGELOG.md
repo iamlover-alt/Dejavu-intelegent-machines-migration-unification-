@@ -11,7 +11,7 @@ Snapshots live in `contracts/snapshots/`. They are the compatibility baseline.
 | `agents-v0.json` | `GET /v1/agents` rows (`id`, `name`, `kind`, `status`, `title`) |
 | `connectors-v0.json` | Connector name, kind, status, and `real_money` |
 | `clearance-states-v0.json` | Proposed Clearance run states, including `not_executed` |
-| `consent-record-v0.schema.json` | Internal stored consent record. `training_use` and `export_authorized` are const false |
+| `consent-record-v0.schema.json` | Internal stored consent record. `training_use` and `export_authorized` are const false. Includes `consent_text_version` and the supersession link |
 
 `openapi/midplane-v0.yaml` is the same document as the OpenAPI snapshot. CI fails if the served schema and that file differ. Regenerate both together.
 

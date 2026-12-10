@@ -89,9 +89,13 @@ create table if not exists consent_records (
   evidence_ref text not null,
   evidence_sha256 text not null unique,
   jurisdiction_hint text not null,
+  consent_text_version text not null,
   granted_at text not null,
   expires_at text,
   revoked_at text,
+  supersedes_id text,
+  superseded_at text,
+  superseded_by_id text,
   recorded_by_role text not null,
   created_at text not null
 );
@@ -144,9 +148,13 @@ class StoredConsent:
     evidence_ref: str
     evidence_sha256: str
     jurisdiction_hint: str
+    consent_text_version: str
     granted_at: str
     expires_at: str | None
     revoked_at: str | None
+    supersedes_id: str | None
+    superseded_at: str | None
+    superseded_by_id: str | None
     recorded_by_role: str
     created_at: str
 
@@ -172,9 +180,13 @@ class StoredConsent:
             "evidence_ref": self.evidence_ref,
             "evidence_sha256": self.evidence_sha256,
             "jurisdiction_hint": self.jurisdiction_hint,
+            "consent_text_version": self.consent_text_version,
             "granted_at": self.granted_at,
             "expires_at": self.expires_at,
             "revoked_at": self.revoked_at,
+            "supersedes_id": self.supersedes_id,
+            "superseded_at": self.superseded_at,
+            "superseded_by_id": self.superseded_by_id,
             "recorded_by_role": self.recorded_by_role,
             "created_at": self.created_at,
         }
@@ -184,8 +196,12 @@ class StoredConsent:
             return "wildcard"
         if any(consent_wildcard(item) for item in self.allowed_desks + self.allowed_uses):
             return "wildcard"
+        if consent_wildcard(self.consent_text_version):
+            return "wildcard"
         if self.revoked_at:
             return "revoked"
+        if self.superseded_at:
+            return "superseded"
         if self.granted_at > moment:
             return "not_yet_active"
         if self.expires_at is not None and self.expires_at <= moment:
@@ -278,6 +294,16 @@ def _parse_record(fields: Mapping) -> dict:
     digest = str(fields.get("evidence_sha256") or "").strip().lower()
     if not _DIGEST.fullmatch(digest):
         raise ConsentRefused("evidence_sha256 must be a sha256 hex digest")
+    text_version = str(fields.get("consent_text_version") or "").strip()
+    if consent_wildcard(text_version) or not _SUBJECT_ID.fullmatch(text_version):
+        raise ConsentRefused("consent_text_version must be a version id")
+    raw_prior = fields.get("supersedes_id")
+    if raw_prior is None or not str(raw_prior).strip():
+        supersedes_id = None
+    else:
+        supersedes_id = str(raw_prior).strip()
+        if consent_wildcard(supersedes_id) or not _SUBJECT_ID.fullmatch(supersedes_id):
+            raise ConsentRefused("supersedes_id must name a consent row")
     hint = str(fields.get("jurisdiction_hint") or "").strip()
     if consent_wildcard(hint) or not _HINT.fullmatch(hint):
         raise ConsentRefused("jurisdiction_hint must be a short token")
@@ -295,6 +321,8 @@ def _parse_record(fields: Mapping) -> dict:
         "evidence_ref": evidence_ref,
         "evidence_sha256": digest,
         "jurisdiction_hint": hint,
+        "consent_text_version": text_version,
+        "supersedes_id": supersedes_id,
         "granted_at": granted_at,
         "expires_at": expires_at,
         "recorded_by_role": _role(fields.get("recorded_by_role"), label="recorded_by_role"),
@@ -312,6 +340,8 @@ def _same_record(stored: StoredConsent, parsed: Mapping) -> bool:
         and stored.evidence_ref == parsed["evidence_ref"]
         and stored.evidence_sha256 == parsed["evidence_sha256"]
         and stored.jurisdiction_hint == parsed["jurisdiction_hint"]
+        and stored.consent_text_version == parsed["consent_text_version"]
+        and stored.supersedes_id == parsed["supersedes_id"]
         and stored.granted_at == parsed["granted_at"]
         and stored.expires_at == parsed["expires_at"]
         and stored.recorded_by_role == parsed["recorded_by_role"]
@@ -383,14 +413,16 @@ class StoreConsentRecorder:
                 self._conn.commit()
                 raise ConsentConflict("evidence digest is already bound to a different consent record")
             created_at = self._moment(None)
+            prior = self._prior_signature(parsed, created_at)
             row_id = new_ulid()
             self._execute(
                 """
                 insert into consent_records (
                   id, subject_id, subject_role, modality, allowed_desks_json, allowed_uses_json,
                   training_use, export_authorized, method, evidence_ref, evidence_sha256,
-                  jurisdiction_hint, granted_at, expires_at, revoked_at, recorded_by_role, created_at
-                ) values (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, null, ?, ?)
+                  jurisdiction_hint, consent_text_version, granted_at, expires_at, revoked_at,
+                  supersedes_id, superseded_at, superseded_by_id, recorded_by_role, created_at
+                ) values (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, null, ?, null, null, ?, ?)
                 """,
                 (
                     row_id,
@@ -403,12 +435,26 @@ class StoreConsentRecorder:
                     parsed["evidence_ref"],
                     parsed["evidence_sha256"],
                     parsed["jurisdiction_hint"],
+                    parsed["consent_text_version"],
                     parsed["granted_at"],
                     parsed["expires_at"],
+                    parsed["supersedes_id"],
                     parsed["recorded_by_role"],
                     created_at,
                 ),
             )
+            if prior is not None:
+                replaced = self._execute(
+                    """
+                    update consent_records
+                    set superseded_at = ?, superseded_by_id = ?
+                    where id = ? and superseded_at is null
+                    """,
+                    (created_at, row_id, prior.id),
+                )
+                if replaced.rowcount != 1:
+                    self._conn.rollback()
+                    raise ConsentRefused("the earlier signature was already replaced")
             self._audit(
                 consent_id=row_id,
                 action="record",
@@ -436,15 +482,17 @@ class StoreConsentRecorder:
         subject: str,
         scope: str,
         modality: str | None,
+        consent_text_version: str | None = None,
         at: str | None = None,
     ) -> StoredConsent | None:
-        """Return the active row for this subject, modality, desk, and use."""
+        """Return the active row for this subject, modality, desk, use, and text version."""
 
         return self.verify_for_step(
             agent_id=agent_id,
             subject=subject,
             scope=scope,
             modality=modality,
+            consent_text_version=consent_text_version,
             at=at,
         )
 
@@ -455,18 +503,21 @@ class StoreConsentRecorder:
         subject: str,
         scope: str,
         modality: str | None,
+        consent_text_version: str | None = None,
         at: str | None = None,
     ) -> StoredConsent | None:
         moment = self._moment(at)
         subject_text = str(subject or "").strip()
         scope_text = str(scope or "").strip()
         modality_text = str(modality or "").strip().lower()
+        version_text = str(consent_text_version or "").strip()
         desk = str(agent_id or "").strip()
         with self._lock:
             found, reason = self._match(
                 subject=subject_text,
                 scope=scope_text,
                 modality=modality_text,
+                consent_text_version=version_text,
                 desk=desk,
                 moment=moment,
             )
@@ -482,6 +533,7 @@ class StoreConsentRecorder:
                     "modality": modality_text,
                     "desk": desk,
                     "use": scope_text,
+                    "consent_text_version": version_text,
                 },
             )
             self._conn.commit()
@@ -568,12 +620,52 @@ class StoreConsentRecorder:
         del digest
         return self.verify_for_step(agent_id=agent_id, subject=subject, scope=scope, modality=modality)
 
+    def _prior_signature(self, parsed: Mapping, moment: str) -> StoredConsent | None:
+        """A new signature for the same subject and modality replaces the current one.
+
+        A different modality is its own row. It does not replace the other type.
+        """
+
+        rows = [
+            self._from_row(row)
+            for row in self._execute(
+                "select * from consent_records where subject_id = ? and modality = ?",
+                (parsed["subject_id"], parsed["modality"]),
+            ).fetchall()
+        ]
+        current = [row for row in rows if row.status_at(moment) == "active"]
+        prior_id = parsed["supersedes_id"]
+        if prior_id is None:
+            if current:
+                raise ConsentRefused(
+                    "fresh consent must supersede the current signature for this subject and modality"
+                )
+            return None
+        prior = next((row for row in rows if row.id == prior_id), None)
+        if prior is None:
+            other = self._execute("select * from consent_records where id = ?", (prior_id,)).fetchone()
+            if other is None:
+                raise ConsentRefused("supersedes_id does not name a consent row")
+            prior = self._from_row(other)
+        if prior.subject_id != parsed["subject_id"] or prior.modality != parsed["modality"]:
+            raise ConsentRefused("a renewal must name the same subject and modality")
+        if prior.evidence_sha256 == parsed["evidence_sha256"]:
+            raise ConsentRefused("a renewal needs a new evidence digest")
+        if prior.superseded_at:
+            raise ConsentRefused("renew the current signature, not one that was already replaced")
+        if current and (len(current) != 1 or current[0].id != prior.id):
+            raise ConsentRefused(
+                "fresh consent must supersede the current signature for this subject and modality"
+            )
+        return prior
+
     def _match(
         self,
         *,
         subject: str,
         scope: str,
         modality: str,
+        consent_text_version: str,
         desk: str,
         moment: str,
     ) -> tuple[StoredConsent | None, str]:
@@ -584,8 +676,11 @@ class StoreConsentRecorder:
             or consent_wildcard(scope)
             or consent_wildcard(modality)
             or consent_wildcard(desk)
+            or consent_wildcard(consent_text_version)
         ):
             return None, "wildcard"
+        if not consent_text_version:
+            return None, "missing_text_version"
         if modality not in CONSENT_MODALITIES:
             return None, "missing_modality" if not modality else "wrong_modality"
         if scope.casefold() in _TRAINING_USES:
@@ -604,22 +699,19 @@ class StoreConsentRecorder:
             if any(row.status_at(moment) == "wildcard" for row in rows):
                 return None, "wildcard"
             return None, "wrong_modality"
-        active = [row for row in same_modality if row.status_at(moment) == "active"]
+        same_version = [row for row in same_modality if row.consent_text_version == consent_text_version]
+        if not same_version:
+            return None, "wrong_text_version"
+        active = [row for row in same_version if row.status_at(moment) == "active"]
         if not active:
-            statuses = {row.status_at(moment) for row in same_modality}
-            if "revoked" in statuses and statuses <= {"revoked", "expired", "not_yet_active"}:
-                if statuses == {"revoked"}:
-                    return None, "revoked"
-            if "expired" in statuses and "revoked" not in statuses and "not_yet_active" not in statuses:
-                return None, "expired"
-            if "not_yet_active" in statuses and "revoked" not in statuses and "expired" not in statuses:
-                return None, "not_yet_active"
-            if "revoked" in statuses:
-                return None, "revoked"
-            if "expired" in statuses:
-                return None, "expired"
-            if "not_yet_active" in statuses:
-                return None, "not_yet_active"
+            statuses = {row.status_at(moment) for row in same_version}
+            inactive = {"revoked", "superseded", "expired", "not_yet_active"}
+            for name in ("revoked", "superseded", "expired", "not_yet_active"):
+                if statuses == {name}:
+                    return None, name
+            for name in ("revoked", "superseded", "expired", "not_yet_active"):
+                if name in statuses and statuses <= inactive:
+                    return None, name
             return None, "missing"
         on_desk = [row for row in active if desk in row.allowed_desks]
         if not on_desk:
@@ -662,9 +754,13 @@ class StoreConsentRecorder:
             evidence_ref=data["evidence_ref"],
             evidence_sha256=data["evidence_sha256"],
             jurisdiction_hint=data["jurisdiction_hint"],
+            consent_text_version=str(data.get("consent_text_version") or ""),
             granted_at=data["granted_at"],
             expires_at=data["expires_at"],
             revoked_at=data["revoked_at"],
+            supersedes_id=data.get("supersedes_id"),
+            superseded_at=data.get("superseded_at"),
+            superseded_by_id=data.get("superseded_by_id"),
             recorded_by_role=data["recorded_by_role"],
             created_at=data["created_at"],
         )

@@ -12,7 +12,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 - Approval records, audit rows, and the three approval routes. `MIDPLANE_APPROVALS` must stay off in shared environments until a device-bound owner verifier ships. `FakeOwnerVerifier` loads only when `MIDPLANE_ENV=test`. The decision route fails closed without a verifier.
 - Ops events in a local outbox, `GET /v1/events`, HMAC signing, and a webhook pump that does not start unless `MIDPLANE_RAIL_EVENTS_URL` is set.
 - Paper-only trading. The approval queue refuses brokerage and live-money payloads. `real_money` is false on every connector.
-- Owner decision 2026-11-28: block until consent is recorded. William chose this directly in Platform Architect's chat. `CLEARANCE_CONSENT_MODE` defaults to `block`. A request cannot weaken it. `warn` is refused outside `MIDPLANE_ENV=test`. Consent comes from a `ConsentRecorder`; with none configured the step stays held. The v0 store-backed recorder is specified in [the consent recorder](../architecture/consent-recorder.md). The graph does not configure one. A matching active record lets the step proceed only when a recorder is passed in. A consent record does not authorize training or export.
+- Owner decision 2026-11-28: block until consent is recorded. William chose this directly in Platform Architect's chat. `CLEARANCE_CONSENT_MODE` defaults to `block`. A request cannot weaken it. `warn` is refused outside `MIDPLANE_ENV=test`. Consent comes from a `ConsentRecorder`; with none configured the step stays held. The v0 store-backed recorder is specified in [the consent recorder](../architecture/consent-recorder.md). The graph does not configure one. The step proceeds only when a recorder is passed in and every required modality, the desk, the use, and the consent-text version match an active row. A voice row does not cover likeness. A consent record does not authorize training or export.
 
 ## Stubbed
 
@@ -35,7 +35,7 @@ The mid-plane can route a code review, a schema-agent question, and a Clearance 
 
 ## Still open
 
-- Configuring the store-backed `ConsentRecorder` in a shared environment. Record, verify, revoke, and expire exist, and the gate consults them when a recorder is passed in. Nothing configures one on the graph, there is no consent write route, and e-sign evidence is an opaque reference. With none configured, a consent step stays held. Retention, erasure, and which signature satisfies BIPA or GDPR are open lawyer questions in [the consent recorder spec](../architecture/consent-recorder.md). A consent record does not authorize training or export.
+- Configuring the store-backed `ConsentRecorder` in a shared environment. Record, verify, revoke, and expire exist, and the gate consults them when a recorder is passed in. Nothing configures one on the graph, there is no consent write route, and e-sign evidence is an opaque reference. With none configured, a consent step stays held. Retention, erasure, withdrawal, expiry, and whether client attestation satisfies BIPA 15(b)(3) are open lawyer questions in [the consent recorder spec](../architecture/consent-recorder.md). A null `expires_at` is a high open risk. A consent record does not authorize training or export.
 - A device-bound owner verifier. `FakeOwnerVerifier` is for tests only and refuses to load unless `MIDPLANE_ENV=test`.
 
 ## Next

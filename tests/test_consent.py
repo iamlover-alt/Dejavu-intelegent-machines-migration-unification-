@@ -46,6 +46,7 @@ def _fields(**overrides) -> dict:
         "evidence_ref": "esign-packet-1",
         "evidence_sha256": DIGEST,
         "jurisdiction_hint": "US-CA",
+        "consent_text_version": "text-v1",
         "granted_at": "2026-01-01T00:00:00.000000Z",
         "expires_at": "2027-01-01T00:00:00.000000Z",
         "recorded_by_role": "owner",
@@ -60,9 +61,21 @@ def _open(tmp_path, name="consent.sqlite"):
     return path, recorder
 
 
-def _task(subjects=("speaker-1",), scope="transcription", modality="recording", desk="otter", **extra) -> dict:
+def _task(
+    subjects=("speaker-1",),
+    scope="transcription",
+    modality="recording",
+    modalities=None,
+    consent_text_version="text-v1",
+    desk="otter",
+    **extra,
+) -> dict:
     binding: dict = {"subjects": list(subjects), "scope": scope}
-    if modality is not None:
+    if consent_text_version is not None:
+        binding["consent_text_version"] = consent_text_version
+    if modalities is not None:
+        binding["modalities"] = list(modalities)
+    elif modality is not None:
         binding["modality"] = modality
     task = {
         "brief": "Read this aloud",
@@ -143,7 +156,13 @@ def test_expired_revoked_and_not_yet_granted_stay_held(tmp_path, monkeypatch):
     _path, recorder = _open(tmp_path)
     try:
         expired = recorder.record(_fields(expires_at="2026-05-01T00:00:00.000000Z", evidence_ref="exp"))
-        assert recorder.verify(agent_id="otter", subject="speaker-1", scope="transcription", modality="recording") is None
+        assert recorder.verify(
+            agent_id="otter",
+            subject="speaker-1",
+            scope="transcription",
+            modality="recording",
+            consent_text_version="text-v1",
+        ) is None
         expired_run = _run(_task(), recorder)
         future = recorder.record(
             _fields(
@@ -158,7 +177,13 @@ def test_expired_revoked_and_not_yet_granted_stay_held(tmp_path, monkeypatch):
         live = recorder.record(
             _fields(subject_id="speaker-3", evidence_ref="live", evidence_sha256="34" * 32, expires_at=None)
         )
-        assert recorder.verify(agent_id="otter", subject="speaker-3", scope="transcription", modality="recording") is not None
+        assert recorder.verify(
+            agent_id="otter",
+            subject="speaker-3",
+            scope="transcription",
+            modality="recording",
+            consent_text_version="text-v1",
+        ) is not None
         revoked = recorder.revoke(evidence_sha256=live.evidence_sha256, actor_role="owner", reason="withdrawn")
         again = recorder.revoke(evidence_sha256=live.evidence_sha256, actor_role="owner")
         revoked_run = _run(_task(subjects=("speaker-3",)), recorder)
@@ -207,10 +232,12 @@ def test_wildcard_wrong_desk_wrong_modality_and_missing_subject_stay_held(tmp_pa
             insert into consent_records (
               id, subject_id, subject_role, modality, allowed_desks_json, allowed_uses_json,
               training_use, export_authorized, method, evidence_ref, evidence_sha256,
-              jurisdiction_hint, granted_at, expires_at, revoked_at, recorded_by_role, created_at
+              jurisdiction_hint, consent_text_version, granted_at, expires_at, revoked_at,
+              supersedes_id, superseded_at, superseded_by_id, recorded_by_role, created_at
             ) values (
               'wild-1', 'speaker-4', 'subject', 'recording', '["otter"]', '["*"]',
-              0, 0, 'esign', 'wild-ref', ?, 'US-IL', ?, null, null, 'owner', ?
+              0, 0, 'esign', 'wild-ref', ?, 'US-IL', 'text-v1', ?, null, null,
+              null, null, null, 'owner', ?
             )
             """,
             ("ef" * 32, "2026-01-01T00:00:00.000000Z", NOW),
@@ -222,6 +249,7 @@ def test_wildcard_wrong_desk_wrong_modality_and_missing_subject_stay_held(tmp_pa
             subject="speaker-4",
             scope="transcription",
             modality="recording",
+            consent_text_version="text-v1",
         )
         wildcard_run = _run(_task(subjects=("speaker-4",)), recorder)
         held_reasons = {row["reason"] for row in recorder.audit_rows() if row["outcome"] == "held"}
@@ -355,6 +383,7 @@ def test_record_is_idempotent_by_evidence_digest_and_expire_observes(tmp_path):
             subject="speaker-1",
             scope="transcription",
             modality="recording",
+            consent_text_version="text-v1",
             at="2027-02-01T00:00:00.000000Z",
         )
         digest_actions = [row["action"] for row in recorder.audit_rows(DIGEST)]
@@ -379,6 +408,11 @@ def test_schema_migration_and_no_write_route():
     assert report.breaking == []
     assert all(item.path != "consent-record" for item in report.internal)
     migration = Path("migrations/006_consent_records.sql").read_text(encoding="utf-8")
+    upgrade = Path("migrations/007_consent_text_version.sql").read_text(encoding="utf-8")
+    assert "consent_text_version" in upgrade
+    assert "supersedes_id" in upgrade
+    assert "consent_text_version text not null" in SQLITE_DDL
+    assert "supersedes_id text" in SQLITE_DDL
     for needle in (
         "create table if not exists consent_records",
         "create table if not exists consent_audit",
@@ -425,7 +459,12 @@ def test_graph_holds_without_a_recorder_and_proceeds_when_one_matches(tmp_path, 
         "transport_executes": True,
         "training_authorized": True,
         "step_actions": {
-            "otter": {"subject": "speaker-1", "scope": "transcription", "modality": "recording"},
+            "otter": {
+                "subject": "speaker-1",
+                "scope": "transcription",
+                "modality": "recording",
+                "consent_text_version": "text-v1",
+            },
         },
     }
     try:
@@ -466,3 +505,125 @@ def test_graph_holds_without_a_recorder_and_proceeds_when_one_matches(tmp_path, 
     dumped = json.dumps(allowed.episode.outputs)
     assert "esign-packet-1" not in dumped
     assert "speaker-1" not in dumped
+
+
+def test_every_required_modality_must_match(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLEARANCE_CONSENT_MODE", raising=False)
+    path, recorder = _open(tmp_path)
+    queue = ApprovalQueue(f"sqlite:///{path}", enabled=True)
+    try:
+        recorder.record(
+            _fields(
+                modality="voice",
+                allowed_desks=["eleven"],
+                allowed_uses=["voice_clone"],
+                evidence_ref="voice-sig",
+                evidence_sha256="11" * 32,
+            )
+        )
+        voice_only = _run(
+            _task(modalities=("voice", "likeness"), scope="voice_clone", desk="eleven"),
+            recorder,
+            queue,
+            True,
+        )
+        recorder.record(
+            _fields(
+                modality="likeness",
+                allowed_uses=["voice_clone"],
+                allowed_desks=["eleven"],
+                evidence_ref="likeness-sig",
+                evidence_sha256="22" * 32,
+            )
+        )
+        both = _run(
+            _task(modalities=("voice", "likeness"), scope="voice_clone", desk="eleven"),
+            recorder,
+            queue,
+            True,
+        )
+    finally:
+        recorder.close()
+        queue.close()
+    _held(voice_only)
+    assert both.output["proposed_state"] == "awaiting_approval"
+    assert both.output["consent_authorizes_training"] is False
+    assert both.output["consent_authorizes_export"] is False
+
+
+def test_changed_text_desk_or_use_needs_a_new_signature(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLEARANCE_CONSENT_MODE", raising=False)
+    path, recorder = _open(tmp_path)
+    queue = ApprovalQueue(f"sqlite:///{path}", enabled=True)
+    try:
+        current = recorder.record(_fields())
+        try:
+            recorder.record(_fields(consent_text_version="text-v2"))
+        except ConsentConflict as exc:
+            assert "digest" in str(exc)
+        else:
+            raise AssertionError("the same digest accepted a new text version")
+        try:
+            recorder.record(_fields(allowed_desks=["otter", "eleven"], evidence_sha256="33" * 32, evidence_ref="wider"))
+        except ConsentRefused as exc:
+            assert "supersede" in str(exc)
+        else:
+            raise AssertionError("a new desk was added without a new signature link")
+        stale = _run(_task(consent_text_version="text-v2"), recorder, queue, True)
+        missing_version = _run(_task(consent_text_version=None), recorder, queue, True)
+        renewed = recorder.record(
+            _fields(
+                consent_text_version="text-v2",
+                allowed_desks=["otter", "eleven"],
+                evidence_ref="text-v2-sig",
+                evidence_sha256="44" * 32,
+                supersedes_id=current.id,
+            )
+        )
+        old_text = _run(_task(consent_text_version="text-v1"), recorder, queue, True)
+        new_desk = _run(_task(consent_text_version="text-v2", desk="eleven"), recorder, queue, True)
+    finally:
+        recorder.close()
+        queue.close()
+    _held(stale)
+    _held(missing_version)
+    _held(old_text)
+    assert renewed.supersedes_id == current.id
+    assert renewed.consent_text_version == "text-v2"
+    assert new_desk.output["proposed_state"] == "awaiting_approval"
+
+
+def test_renewal_is_a_new_digest_linked_to_the_earlier_row(tmp_path):
+    _path, recorder = _open(tmp_path)
+    try:
+        first = recorder.record(_fields())
+        try:
+            recorder.record(_fields(evidence_sha256="55" * 32, evidence_ref="again", supersedes_id="speaker-1"))
+        except ConsentRefused as exc:
+            assert "supersedes_id" in str(exc) or "subject" in str(exc)
+        else:
+            raise AssertionError("a renewal pointed at a subject handle")
+        renewed = recorder.record(
+            _fields(evidence_sha256="55" * 32, evidence_ref="again", supersedes_id=first.id)
+        )
+        replay = recorder.record(
+            _fields(evidence_sha256="55" * 32, evidence_ref="again", supersedes_id=first.id)
+        )
+        earlier = recorder.get(DIGEST)
+        try:
+            recorder.record(
+                _fields(evidence_sha256="66" * 32, evidence_ref="third", supersedes_id=first.id)
+            )
+        except ConsentRefused as exc:
+            assert "already replaced" in str(exc) or "current signature" in str(exc)
+        else:
+            raise AssertionError("an already replaced row was renewed again")
+    finally:
+        recorder.close()
+    assert renewed.id == replay.id
+    assert renewed.evidence_sha256 != first.evidence_sha256
+    assert renewed.supersedes_id == first.id
+    assert earlier is not None
+    assert earlier.superseded_at == NOW
+    assert earlier.superseded_by_id == renewed.id
+    assert earlier.revoked_at is None
