@@ -17,17 +17,25 @@ The iOS client treats `ios/Rail/openapi/rail-openapi.yaml` as the contract. The 
 ## Still open
 
 - Approve's body is optional and `note` has no `minLength`. Are an omitted body, `{}`, and `{ "note": "" }` all accepted?
-- The email step does not call the built `POST /api/auth/magic-link`. The 6-digit redeem (`POST /api/auth/mobile-token`) now exists in ops-hub PR #1 (`feat/mobile-token`, https://cursor.com/codebase/william-peterson/ops-hub/pull/1). That PR is unmerged and not deployed. The app still leaves that call off until Neutral Ops publishes an updated `rail-openapi.yaml` with the route marked built. Should the email step send the magic link now, or wait for that published redeem?
+- ops-hub PR #1 (`feat/mobile-token`) is unmerged and undeployed, so the live server does not serve `POST /api/auth/mobile-token` yet. The app's `mobileTokenExchangeEnabled` flag stays off. Draft PR #29 (`cursor/rail-mobile-token-spec-7c1`) adopts the republished spec.
 
-## Drift from ops-hub PR #1 (needs Neutral Ops to republish the spec)
+## Answered: drift from ops-hub PR #1
 
-ops-hub PR #1 builds `POST /api/auth/mobile-token`. The body is `{ email, code, device_name? }`. A 201 returns `{ "data": { "token", "tokenId", "user" } }`. Revocation stays `DELETE /api/sessions/{id}`. Bearer with that token authenticates on the existing Cookie-or-Bearer routes. The vendored spec is unchanged. This PR does not add CORS. Native URLSession calls are not subject to CORS, so that follow-up is not a blocker for the iOS app.
+Neutral Ops answered on Dec 9, 2026. The lines below are what `ios/Rail/openapi/rail-openapi.yaml` says on `cursor/rail-mobile-token-spec-7c1` (draft PR #29).
 
-- `createMobileToken` is still `x-status: proposed`, and the description says "Proposed (not built)". When will the published spec mark this route built?
-- `MobileTokenRequest` has `required: [email, code, device_name]`. The PR makes `device_name` optional and falls back to the `User-Agent`. Should `device_name` leave `required`?
-- The vendored responses for this operation are 201, 400 `invalid_link` (invalid or expired code), 403 `inactive`, and 429 `rate_limited`. There is no 401. The PR returns 400 `invalid_body` or `invalid_json` for bad input, 401 `invalid_code` for a wrong, expired, or used code (an unknown email gets the same body), 403 `inactive`, and 429 `rate_limited` after 5 counted failures. Will the republished spec replace 400 `invalid_link` with 401 `invalid_code` and document 400 as bad input?
-- Should the iOS client treat 401 `invalid_code` and 429 `rate_limited` as the code-entry errors?
-- `GET /api/sessions` sets `current: true` only for the cookie session. A Bearer caller gets `current: false` on every row, and the PR keeps that, so a mobile client should keep `tokenId`. Will `GET /api/sessions` ever mark a bearer session current?
+- `createMobileToken` is `x-status: pending-merge`. The info description says `POST /api/auth/mobile-token` is built on ops-hub PR #1 (branch `feat/mobile-token`, head `5b4b450`) and tagged `x-status: pending-merge`. It is not merged or deployed, so the live server does not serve it yet.
+- `MobileTokenRequest` has `required: [email, code]`. `device_name` is optional. It is stored on the session's `userAgent` (trimmed, 400 characters). Omitted or blank falls back to the request User-Agent.
+- This operation's responses are 201, 400, 401, 403, and 429. 400 is bad input (`invalid_body` or `invalid_json`): a missing email, a non-string field, or a code that is not six digits. A code that is not six digits is `400` `invalid_body` and is not counted as an attempt. 401 is `invalid_code` for an invalid, expired, or already-used code, and the same body when the email is not on the roster. 403 is `inactive`, returned only after the code matches. 429 is `rate_limited`: the sixth attempt inside the window, after five counted failures. Code-entry errors are 401 `invalid_code` and 429 `rate_limited`. 400 is bad input.
+- The 201 body is `{ "data": { "token", "tokenId", "user" } }`. `token` is the secret, returned once. The token has no `expiresAt` and stays valid until revoked. The device revokes itself with `DELETE /api/sessions/{tokenId}`. The response does not set or clear the `rail_session` cookie and does not revoke any other session.
+- `GET /api/sessions` sets `current` true only for the cookie session on this request. A Bearer caller (admin automation token or per-user mobile session token) gets `current: false` on every row. The spec does not mark a bearer session current. A mobile client keeps `tokenId`.
+- The operation description says CORS is not enabled.
+
+The Dec 9 summary and this file differ in these places. The file wins.
+
+- The status value is `pending-merge`. The file says the route is built on the PR and that the live server does not serve it yet. It does not say the live server serves it only once the PR is merged and deployed.
+- 400 is `invalid_body` or `invalid_json`, and it also covers a missing email and a non-string field. "Not counted as an attempt" is stated for a code that is not six digits.
+- 403 `inactive` is a response on this operation, returned only after the code matches.
+- `device_name` omitted or blank falls back to the request User-Agent, trimmed to 400 characters. The response does not set or clear the cookie, and it does not revoke any other session.
 
 ## Generator input, not a contract change
 
