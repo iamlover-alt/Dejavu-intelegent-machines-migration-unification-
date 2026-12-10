@@ -12,11 +12,13 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
+from midplane.gateway.app import create_app
 from midplane.integrations.device_approval import (
     _N,
     RESULT_CODES,
     ApprovalChallenge,
     DeviceApprovalConfigError,
+    DeviceBindingModeRefused,
     DeviceEnrollment,
     ExpectedStep,
     MemoryNonceLedger,
@@ -26,6 +28,7 @@ from midplane.integrations.device_approval import (
     challenge_json_schema,
     encode_p256_public_key,
     enrollment_json_schema,
+    refuse_device_binding_warn_outside_test,
     signed_approval_json_schema,
     verify_device_approval,
 )
@@ -142,13 +145,20 @@ def test_wrong_key_is_rejected():
     assert ledger.seen(NONCE) is False
 
 
-def test_high_s_signature_is_rejected():
+def test_high_s_rewrite_verifies_and_replay_is_rejected():
     private_key, enrollment, expected, signed = _material()
     malleable = signed.model_copy(update={"signature": _sign(private_key, signed.challenge, high_s=True)})
+    assert malleable.signature != signed.signature
     ledger = MemoryNonceLedger()
-    assert _verify(malleable, expected, enrollment, ledger).code == "bad_signature"
-    assert ledger.seen(NONCE) is False
-    assert _verify(signed, expected, enrollment, ledger).code == "ok"
+    accepted = _verify(malleable, expected, enrollment, ledger)
+    assert accepted.code == "ok"
+    assert accepted.verified is True
+    assert accepted.role == "owner"
+    replay = _verify(signed, expected, enrollment, ledger)
+    assert replay.code == "nonce_reused"
+    assert replay.blocks is True
+    again = _verify(malleable, expected, enrollment, ledger)
+    assert again.code == "nonce_reused"
 
 
 def test_revoked_device_is_rejected():
@@ -216,7 +226,8 @@ def test_flag_off_is_passthrough_and_ignores_a_process_env_block(monkeypatch):
     assert blocked.code == "approval_expired"
 
 
-def test_warn_reports_the_failure_and_does_not_block():
+def test_warn_reports_the_failure_and_does_not_block(monkeypatch):
+    monkeypatch.setenv("MIDPLANE_ENV", "test")
     _key, enrollment, expected, signed = _material()
     other = ec.generate_private_key(ec.SECP256R1())
     forged = signed.model_copy(update={"signature": _sign(other, signed.challenge)})
@@ -253,7 +264,7 @@ def test_client_mismatch_far_expiry_future_enrollment_and_bad_clock():
 def test_binding_mode_defaults_to_off_and_rejects_unknown_values():
     assert binding_mode_from_env({}) == "off"
     assert binding_mode_from_env({"APPROVAL_DEVICE_BINDING": "off"}) == "off"
-    assert binding_mode_from_env({"APPROVAL_DEVICE_BINDING": "warn"}) == "warn"
+    assert binding_mode_from_env({"APPROVAL_DEVICE_BINDING": "warn", "MIDPLANE_ENV": "test"}) == "warn"
     assert binding_mode_from_env({"APPROVAL_DEVICE_BINDING": "block"}) == "block"
     with pytest.raises(DeviceApprovalConfigError):
         binding_mode_from_env({"APPROVAL_DEVICE_BINDING": "on"})
@@ -291,11 +302,39 @@ def test_spec_names_every_result_code_and_the_flag():
     assert "off` | `warn` | `block" in text or "off|warn|block" in text or "`off` | `warn` | `block`" in text
 
 
-def test_verifier_is_not_on_the_gateway_path_and_does_not_import_network():
+def test_warn_is_refused_outside_test(tmp_path, monkeypatch, caplog):
+    monkeypatch.delenv("MIDPLANE_ENV", raising=False)
+    monkeypatch.setenv("APPROVAL_DEVICE_BINDING", "warn")
+    with caplog.at_level("ERROR"):
+        assert binding_mode_from_env() == "block"
+    assert "warn" in caplog.text
+    try:
+        refuse_device_binding_warn_outside_test()
+    except DeviceBindingModeRefused as exc:
+        assert "MIDPLANE_ENV" in str(exc)
+    else:
+        raise AssertionError("warn was accepted outside test")
+    try:
+        create_app(database_url=f"sqlite:///{tmp_path / 'refused.sqlite'}")
+    except DeviceBindingModeRefused:
+        pass
+    else:
+        raise AssertionError("the app started with warn outside test")
+    _key, enrollment, expected, signed = _material()
+    outside = _verify(signed, expected, enrollment, MemoryNonceLedger(), mode="warn")
+    assert outside.mode == "block"
+    assert outside.code == "ok"
+    monkeypatch.setenv("MIDPLANE_ENV", "test")
+    assert binding_mode_from_env() == "warn"
+    refuse_device_binding_warn_outside_test()
+
+
+def test_verifier_is_not_on_the_decision_route_and_does_not_import_network():
     gateway = Path("midplane/gateway/app.py").read_text()
     approvals = Path("midplane/integrations/approvals.py").read_text()
-    assert "device_approval" not in gateway
+    assert "verify_device_approval" not in gateway
     assert "APPROVAL_DEVICE_BINDING" not in gateway
+    assert "refuse_device_binding_warn_outside_test()" in gateway
     assert "device_approval" not in approvals
     tree = ast.parse(Path("midplane/integrations/device_approval.py").read_text())
     imported: set[str] = set()

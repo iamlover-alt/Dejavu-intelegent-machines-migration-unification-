@@ -12,6 +12,7 @@ A result counts as an owner approval only when ``code`` is ``ok``.
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import re
 import secrets
@@ -26,6 +27,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from midplane.ids import canonical_json
+
+logger = logging.getLogger(__name__)
 
 # NIST P-256 order (FIPS 186-4). Low-s is s <= N/2. N is odd, so N//2 is the cut.
 _N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
@@ -69,20 +72,62 @@ class DeviceApprovalConfigError(ValueError):
     """APPROVAL_DEVICE_BINDING is not off, warn, or block."""
 
 
+class DeviceBindingModeRefused(RuntimeError):
+    """``APPROVAL_DEVICE_BINDING=warn`` is only allowed when ``MIDPLANE_ENV=test``."""
+
+
+def _env_source(env: Mapping[str, str] | None) -> Mapping[str, str]:
+    return os.environ if env is None else env
+
+
+def _warn_allowed(source: Mapping[str, str]) -> bool:
+    return source.get("MIDPLANE_ENV", "").strip().lower() == "test"
+
+
 def binding_mode_from_env(env: Mapping[str, str] | None = None) -> str:
     """Read APPROVAL_DEVICE_BINDING. A missing variable is off.
 
-    The gateway does not call this. An unknown value raises, so a typo does
-    not silently disable a mode the operator meant to set.
+    ``warn`` is allowed only when ``MIDPLANE_ENV=test``. Outside test a read
+    returns ``block`` and logs an error. An unknown value raises, so a typo
+    does not silently disable a mode the operator meant to set.
     """
 
-    source = os.environ if env is None else env
+    source = _env_source(env)
     if "APPROVAL_DEVICE_BINDING" not in source:
         return "off"
     raw = source["APPROVAL_DEVICE_BINDING"].strip().lower()
-    if raw in MODES:
+    if raw in {"off", "block"}:
         return raw
+    if raw == "warn":
+        if _warn_allowed(source):
+            return "warn"
+        logger.error(
+            "APPROVAL_DEVICE_BINDING=warn is refused outside MIDPLANE_ENV=test; treating it as block"
+        )
+        return "block"
     raise DeviceApprovalConfigError("APPROVAL_DEVICE_BINDING must be off, warn, or block.")
+
+
+def refuse_device_binding_warn_outside_test(env: Mapping[str, str] | None = None) -> None:
+    """Startup check. ``warn`` must not boot outside the test environment."""
+
+    source = _env_source(env)
+    raw = source.get("APPROVAL_DEVICE_BINDING", "off").strip().lower()
+    if raw == "warn" and not _warn_allowed(source):
+        raise DeviceBindingModeRefused(
+            "APPROVAL_DEVICE_BINDING=warn is refused outside MIDPLANE_ENV=test."
+        )
+
+
+def _resolve_mode(mode: str) -> str:
+    """Apply an explicit mode, still refusing warn outside MIDPLANE_ENV=test."""
+
+    return binding_mode_from_env(
+        {
+            "APPROVAL_DEVICE_BINDING": mode,
+            "MIDPLANE_ENV": os.environ.get("MIDPLANE_ENV", ""),
+        }
+    )
 
 
 def format_timestamp(value: datetime) -> str:
@@ -150,9 +195,12 @@ def _split_signature(signature: str) -> tuple[int, int] | None:
         return None
     r = int.from_bytes(raw[:32], "big")
     s = int.from_bytes(raw[32:], "big")
-    # Reject high-s so a signature cannot be rewritten and still verify.
-    if not (1 <= r < _N and 1 <= s <= _N // 2):
+    if not (1 <= r < _N and 1 <= s < _N):
         return None
+    # CryptoKit does not force low-s. Fold s into the low half and accept it.
+    # A second encoding of the same signature still shares the nonce.
+    if s > _N // 2:
+        s = _N - s
     return r, s
 
 
@@ -525,12 +573,13 @@ def verify_device_approval(
 
     ``mode`` defaults to ``off``, which returns ``binding_off`` without
     reading the signature or the ledger. ``warn`` reports the failure code
-    and does not block. ``block`` blocks unless ``code`` is ``ok``.
+    and does not block, and only when ``MIDPLANE_ENV=test``. Outside test,
+    ``warn`` runs as ``block``. ``block`` blocks unless ``code`` is ``ok``.
 
     The action digest is compared to ``expected``. It is not recomputed.
     """
 
-    mode_name = binding_mode_from_env({"APPROVAL_DEVICE_BINDING": mode})
+    mode_name = _resolve_mode(mode)
     if mode_name == "off":
         return VerificationResult(mode="off", code="binding_off")
 

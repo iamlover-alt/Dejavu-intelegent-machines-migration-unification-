@@ -2,7 +2,7 @@
 
 A gated step (a Clearance step, or an ops action such as publish, deploy, post, or spend) is approved only when an enrolled device signs a challenge bound to that step. The signature is checked here. The module does not approve the step, does not write the approval queue, and does not open a socket.
 
-`APPROVAL_DEVICE_BINDING` is `off|warn|block`. The default is `off`. Unset is `off`. The gateway does not read the variable and does not call `verify_device_approval`. Setting the variable in the environment does nothing until a caller passes `mode=binding_mode_from_env()`. v0 has no such caller.
+`APPROVAL_DEVICE_BINDING` is `off|warn|block`. The default is `off`. Unset is `off`. The gateway does not call `verify_device_approval`. Setting the variable does nothing on a request until a caller passes `mode=binding_mode_from_env()`. `warn` is allowed only when `MIDPLANE_ENV=test`. Outside test, a read returns `block` and logs an error, and gateway startup raises. v0 still has no caller that verifies a signature.
 
 This is the verify half of the device-bound owner check named in [integration points](integration-points.md) and in [R-009](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/23) (draft risk register). R-009 stays open: `MIDPLANE_APPROVALS` stays off in any shared environment, and `POST /v1/approvals/{id}/decision` still fails closed when no `ApprovalVerifier` is configured. This module does not implement `ApprovalVerifier`. That protocol takes a credential string and a client id. It cannot carry `run_id`, the step, the action digest, or a nonce, so a string compare cannot bind the approval to the step.
 
@@ -19,7 +19,7 @@ The attacker can submit a signed approval, or a modified copy, to a caller that 
 | Threat | What is wrong | Code |
 | --- | --- | --- |
 | Replay | The same nonce was already accepted | `nonce_reused` |
-| Forged | The signature was made with a key other than the enrolled public key, the challenge bytes were edited, or `s` was replaced with `N - s` | `bad_signature` |
+| Forged | The signature was made with a key other than the enrolled public key, or the challenge bytes were edited | `bad_signature` |
 | Expired | `expires_at` is at or before `now` | `approval_expired` |
 | Long-lived | `expires_at` is more than the maximum TTL after `now` | `expiry_too_long` |
 | Wrong device | `device_id` is not in the enrollment list | `unknown_device` |
@@ -53,16 +53,18 @@ These cases are outside what v0 claims:
 - A stolen unlocked phone. The Secure Enclave signs what the app asks. The biometric prompt is the device's job. This module never sees it.
 - Malware on the phone that can invoke the enclave while the owner is present. App Attest would speak to that. v0 does not check an attestation statement.
 - An enrollment list that already contains an attacker's public key. The verifier trusts the list it is given. There is no enrollment store in v0.
-- Replay across processes. `MemoryNonceLedger` is one process, in memory, and it is empty after a restart. `block` on more than one worker does not stop a replay that hits another worker. Do not run `block` on a multi-worker deployment until a shared ledger exists. v0 does not add that ledger.
+- Replay across processes. `MemoryNonceLedger` is one process, in memory, and it is empty after a restart. Used nonces must be persisted before `block` is enabled in production. `block` on more than one worker, or after a restart, does not stop a replay that the memory set has forgotten. v0 does not add that store.
 - A device that mints its own `expires_at` a year out. The default maximum TTL rejects that. A caller that raises `max_ttl_seconds` widens the window on purpose.
 
-`warn` runs the same checks. A failure keeps its code, and `blocks` stays false. A success still consumes the nonce, so the same signature cannot be accepted again. `warn` is not an operating mode. It exists so a caller can log. v0 has no caller.
+`warn` runs the same checks when `MIDPLANE_ENV=test`. A failure keeps its code, and `blocks` stays false. A success still consumes the nonce, so the same signature cannot be accepted again. Outside test, `warn` is refused: `binding_mode_from_env` returns `block` and logs an error, and `refuse_device_binding_warn_outside_test` raises. Gateway startup calls that check, next to the consent warn check. An explicit `mode="warn"` on `verify_device_approval` is held to the same rule, so a caller cannot pass `warn` in a process that is not `MIDPLANE_ENV=test`. `warn` is not an operating mode.
 
 ## Signature scheme
 
-**P-256 / ECDSA with SHA-256 (ES256).** The wire signature is the 64-byte IEEE P1363 encoding `r || s`, unpadded base64url. `s` must be low (`1 <= s <= N/2`, with `N` the NIST P-256 order). High-s is `bad_signature`.
+**P-256 / ECDSA with SHA-256 (ES256).** The wire signature is the 64-byte IEEE P1363 encoding `r || s`, unpadded base64url. `r` and `s` are in `1 .. N-1`, with `N` the NIST P-256 order. CryptoKit's `ECDSASignature.rawRepresentation` does not normalize `s`. About half of real Secure Enclave signatures have `s > N/2`. The verifier folds those: if `s > N/2`, it uses `N - s`, then verifies. A high-s rewrite of a valid signature is accepted. It is the same signature, so it carries the same nonce. Replay of either encoding is `nonce_reused` after the first success. The run, step, and digest binding still have to match.
 
-The iOS Secure Enclave holds NIST P-256 keys only (`kSecAttrKeyTypeECSECPrimeRandom`, 256-bit). CryptoKit's `SecureEnclave.P256.Signing.PrivateKey` signs inside the enclave. The private key is not exportable. `signature(for:)` hashes the message with SHA-256. `ECDSASignature.rawRepresentation` is the 64-byte `r || s` form, and Secure Enclave signatures are low-s. The public key's `x963Representation` is the 65-byte uncompressed point `0x04 || x || y`.
+The iOS Secure Enclave holds NIST P-256 keys only (`kSecAttrKeyTypeECSECPrimeRandom`, 256-bit). CryptoKit's `SecureEnclave.P256.Signing.PrivateKey` signs inside the enclave. The private key is not exportable. `signature(for:)` hashes the message with SHA-256. `ECDSASignature.rawRepresentation` is the 64-byte `r || s` form, high-s or low-s. The public key's `x963Representation` is the 65-byte uncompressed point `0x04 || x || y`.
+
+This repository has no Swift signer. A later client can send `rawRepresentation` unchanged. The server normalizes `s`. The client may also fold `s` before it sends, and does not have to.
 
 Ed25519 (`Curve25519.Signing`) is available in CryptoKit and is a simpler signature, and it is not a Secure Enclave key. A software key can leave the device in a backup or on a jailbroken phone. The point of device binding is that the approving key does not leave the enclave, so v0 uses P-256. Passkeys and WebAuthn also use ES256, which leaves a later App Attest or passkey enrollment on the same verify path. Those are out of scope here.
 
@@ -110,7 +112,7 @@ Canonical form for `payload_digest({"step_id": "step-1"})`, client `ios-dev`, de
 | Field | Rule |
 | --- | --- |
 | `challenge` | An `ApprovalChallenge`. Extra fields are rejected. |
-| `signature` | Unpadded base64url of the 64-byte low-s signature. |
+| `signature` | Unpadded base64url of the 64-byte `r \|\| s` signature. High-s is accepted after the server folds `s`. |
 
 ```json
 {
@@ -168,9 +170,9 @@ verify_device_approval(
 
 `VerificationResult` carries `mode`, `code`, `device_id`, and `role`. `role` is set only when `code` is `ok`. `device_id` on a failure is the id from the challenge after it has parsed, which is not proof the device is enrolled.
 
-`binding_mode_from_env` reads `APPROVAL_DEVICE_BINDING`. Missing is `off`. `off`, `warn`, and `block` are the only accepted values, case-insensitive. Anything else, including `on` and `true`, raises `DeviceApprovalConfigError`. A typo must not look like a chosen mode.
+`binding_mode_from_env` reads `APPROVAL_DEVICE_BINDING`. Missing is `off`. `off`, `warn`, and `block` are the only accepted values, case-insensitive. Anything else, including `on` and `true`, raises `DeviceApprovalConfigError`. A typo must not look like a chosen mode. `warn` with `MIDPLANE_ENV=test` stays `warn`. `warn` without that environment returns `block` and logs an error. `refuse_device_binding_warn_outside_test` raises `DeviceBindingModeRefused` in that same case. Gateway startup calls it. The decision route still does not verify a signature.
 
-`MemoryNonceLedger` implements `seen` and `consume` with a lock. `consume` returns false when the nonce is already present. Consumed nonces stay in the set until the process exits. The ledger is not a database.
+`MemoryNonceLedger` implements `seen` and `consume` with a lock. `consume` returns false when the nonce is already present. The ledger is in memory. Consumed nonces stay in that set until the process exits, and they are not written anywhere. Used nonces must be persisted before `block` mode is enabled in production. v0 does not add that store.
 
 | Code | When |
 | --- | --- |
@@ -187,7 +189,7 @@ verify_device_approval(
 | `device_revoked` | `revoked_at` is set. |
 | `not_yet_enrolled` | `enrolled_at` is after `now`. |
 | `role_mismatch` | Challenge, enrollment, and expected role are not the same slug. |
-| `bad_signature` | The encoding is not a 64-byte low-s signature, or it does not verify under the enrolled key. |
+| `bad_signature` | The encoding is not a 64-byte signature with `r` and `s` in range, or it does not verify under the enrolled key after low-s normalization. |
 | `nonce_reused` | This nonce was already consumed. |
 
 ## Config
@@ -196,7 +198,7 @@ verify_device_approval(
 | --- | --- | --- |
 | `APPROVAL_DEVICE_BINDING` | `off` \| `warn` \| `block` | `off` |
 
-`verify_device_approval` defaults `mode` to `off` and does not read the environment. A process that exports `APPROVAL_DEVICE_BINDING=block` still gets `binding_off` from a call that omits `mode`. That is deliberate: the flag cannot turn verification on by itself.
+`verify_device_approval` defaults `mode` to `off`. A process that exports `APPROVAL_DEVICE_BINDING=block` still gets `binding_off` from a call that omits `mode`. That is deliberate: the flag cannot turn verification on by itself. A call that passes `mode="warn"` still reads `MIDPLANE_ENV`. Outside test that call runs as `block`.
 
 `MIDPLANE_APPROVALS` is a different flag. It stays off. This spec does not change it.
 
@@ -207,7 +209,7 @@ verify_device_approval(
 - No Sign in with Apple and no change to bearer API keys.
 - No change to `POST /v1/approvals/{id}/decision`, to `X-Owner-Credential`, or to `FakeOwnerVerifier`.
 - No iOS signing code in this repository.
-- No shared nonce store, and no HTTP route that issues a challenge.
+- No persisted nonce store, and no HTTP route that issues a challenge. The in-memory ledger is not enough for production `block`.
 - No second signature. One enrolled device is enough for `ok`.
 - No trading-control change and no training export.
 
@@ -216,7 +218,6 @@ verify_device_approval(
 - P-256 is the scheme because the Secure Enclave can hold it. Confirm that Ed25519 is not required for a device that will not use the enclave.
 - The proposed approval window is 300 seconds, the same order as the Rail signature window. The verifier enforces that as `max_ttl_seconds` unless a caller overrides it. Confirm the window.
 - v0 accepts a single enrolled device. Confirm whether a lost phone needs a second enrolled device, and whether any step needs two signatures.
-- `warn` does not block. Confirm whether, once this is wired, `warn` should be refused outside `MIDPLANE_ENV=test` the way `CLEARANCE_CONSENT_MODE=warn` is.
 - Who may put a public key on the enrollment list before attestation exists, and which `role` slugs other than `owner` may ever satisfy a gated step.
 
 ## Related documents
