@@ -10,11 +10,15 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "langgraph==1.2.24",
-  "fastapi==0.165.0",
+  "fastapi==0.165.2",
   "uvicorn==0.54.0",
   "pydantic==2.12.5",
   "numpy==2.2.6",
   "PyYAML==6.0.4",
+  # opentelemetry-api 1.46.0 made get_logger args keyword-only, breaking fastapi 0.165.0
+  # (open-telemetry/opentelemetry-python#6017). Fixed in otel 1.46.1 and fastapi 0.165.2
+  # (fastapi#16881). Exclude only the bad release; cap below the next minor.
+  "opentelemetry-api>=1.44.0,!=1.46.0,<1.47",
 ]
 
 [project.optional-dependencies]
