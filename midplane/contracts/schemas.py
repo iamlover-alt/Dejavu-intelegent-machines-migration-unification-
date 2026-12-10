@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from midplane.integrations.clearance import CONSENT_DESK_ORDER, CONSENT_METHODS, CONSENT_MODALITIES
 from midplane.integrations.rail import CONTRACT_VERSION, DATA_SCHEMA_URI, EVENT_TYPES, SEVERITIES
 from midplane.retrieval.traces import DecisionTrace
 from midplane.store import EPISODE_COLUMNS
@@ -116,4 +117,48 @@ def ops_event_schema() -> dict:
         "OpsEvent",
         properties,
         required,
+    )
+
+
+def consent_record_schema() -> dict:
+    """Internal consent row. Training and export are const false."""
+
+    properties = {
+        "id": {"type": "string", "x-audience": "internal"},
+        "subject_id": {"type": "string", "maxLength": 128, "x-audience": "internal"},
+        "subject_role": {"type": "string", "x-audience": "internal"},
+        "modality": {"type": "string", "enum": list(CONSENT_MODALITIES), "x-audience": "internal"},
+        "allowed_desks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "enum": list(CONSENT_DESK_ORDER)},
+            "x-audience": "internal",
+        },
+        "allowed_uses": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1, "maxLength": 128},
+            "x-audience": "internal",
+        },
+        "training_use": {"type": "boolean", "const": False, "x-audience": "internal"},
+        "export_authorized": {"type": "boolean", "const": False, "x-audience": "internal"},
+        "method": {"type": "string", "enum": list(CONSENT_METHODS), "x-audience": "internal"},
+        "evidence_ref": {"type": "string", "maxLength": 256, "x-audience": "internal"},
+        "evidence_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "x-audience": "internal"},
+        "jurisdiction_hint": {"type": "string", "x-audience": "internal"},
+        "consent_text_version": {"type": "string", "maxLength": 128, "x-audience": "internal"},
+        "granted_at": {"type": "string", "x-audience": "internal"},
+        "expires_at": {"type": ["string", "null"], "x-audience": "internal"},
+        "revoked_at": {"type": ["string", "null"], "x-audience": "internal"},
+        "supersedes_id": {"type": ["string", "null"], "x-audience": "internal"},
+        "superseded_at": {"type": ["string", "null"], "x-audience": "internal"},
+        "superseded_by_id": {"type": ["string", "null"], "x-audience": "internal"},
+        "recorded_by_role": {"type": "string", "x-audience": "internal"},
+        "created_at": {"type": "string", "x-audience": "internal"},
+    }
+    return _object_schema(
+        "https://schemas.midplane.local/consent-record/v0",
+        "ConsentRecord",
+        properties,
+        list(properties),
     )
