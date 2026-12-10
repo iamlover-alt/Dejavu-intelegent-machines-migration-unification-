@@ -1,0 +1,59 @@
+# Per-run price table. See docs/architecture/run-cost.md.
+#
+# PLACEHOLDER: William must confirm current provider pricing before replacing
+# any PLACEHOLDER sentinel with a quoted decimal string. These sentinels are
+# not official prices and are not invoices. The calculator records tokens and
+# returns cost null (reason price_unconfirmed). It does not guess a rate.
+#
+# Confirmed rates are quoted decimal strings (USD per 1_000_000 tokens, per
+# tool call, or per compute unit). Do not write YAML floats.
+version: "placeholder-v0"
+effective_date: "2026-12-10"
+currency: USD
+models:
+  - provider: openai
+    model: openai-model-placeholder
+    local: false
+    input_usd_per_million: PLACEHOLDER
+    output_usd_per_million: PLACEHOLDER
+    cached_usd_per_million: PLACEHOLDER
+    note: "PLACEHOLDER — William must confirm current provider pricing and which OpenAI model id to price first."
+  - provider: anthropic
+    model: anthropic-model-placeholder
+    local: false
+    input_usd_per_million: PLACEHOLDER
+    output_usd_per_million: PLACEHOLDER
+    cached_usd_per_million: PLACEHOLDER
+    note: "PLACEHOLDER — William must confirm current provider pricing and which Anthropic model id to price first."
+  - provider: local
+    model: fake-small
+    local: true
+    input_usd_per_million: "0"
+    output_usd_per_million: "0"
+    cached_usd_per_million: "0"
+    note: "In-process fake provider used by tests and the default route table. Token cost is zero."
+  - provider: local
+    model: fake-large
+    local: true
+    input_usd_per_million: "0"
+    output_usd_per_million: "0"
+    cached_usd_per_million: "0"
+    note: "In-process fake provider used as the fallback route. Token cost is zero."
+  - provider: local
+    model: self-hosted
+    local: true
+    input_usd_per_million: "0"
+    output_usd_per_million: "0"
+    cached_usd_per_million: "0"
+    note: "Self-hosted weights. Token cost is zero. GPU time is a separate compute line and is not included here."
+tools:
+  - name: example-tool
+    local: false
+    usd_per_call: PLACEHOLDER
+    note: "PLACEHOLDER — William must confirm current provider pricing. Optional; a run with no tool usage record omits this line."
+compute:
+  - name: dell-t430-gpu-second
+    local: true
+    unit: second
+    usd_per_unit: PLACEHOLDER
+    note: "PLACEHOLDER — William must confirm whether GPU time on the local Dell T430 is part of run cost, and the rate. local: true does not turn this sentinel into zero."
