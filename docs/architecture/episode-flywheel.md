@@ -44,7 +44,7 @@ Connection order:
 | `latency_ms` is at most 30000 | 0.15 |
 | `cost.total_usd` is at most 1.0 | 0.15 |
 
-The sum is capped at 0.99. `1.0` stays unused so a later judge rubric can occupy it. `StubQualityScorer` (`stub-v0`) is the first-slice function, still injectable via `run_review(..., scorer=StubQualityScorer())`.
+The sum is capped at 0.99. `1.0` stays unused so a later judge rubric can occupy it. That rubric is [rubric-v1](quality-rubric.md). It does not take `1.0` either: its `llm_judge` weight stays empty, so a perfect rubric-v1 episode scores `0.95`. The writer uses it only when `MIDPLANE_SCORER=rubric-v1`. Otherwise this heuristic stays the default. `StubQualityScorer` (`stub-v0`) is the first-slice function, still injectable via `run_review(..., scorer=StubQualityScorer())`.
 
 A failed run can still score above 0 when it produced findings or stayed inside the latency and cost budgets. The checks are independent. Before scoring, a missing cost object is stored as zero tokens and zero dollars, so a run that never called a model can still earn the cost point.
 
@@ -81,6 +81,7 @@ The list is scoped to the API key's client. A key cannot page another client's e
 ## Related documents
 
 - [README](../../README.md)
+- [Quality rubric v1](quality-rubric.md)
 - [Mid-plane architecture](mid-plane.md)
 - [First vertical slice](first-slice.md)
 - [Gateway API v0](../api/gateway-v0.md)

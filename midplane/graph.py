@@ -65,7 +65,7 @@ from midplane.routing import (
     choose_model,
     route_table_from_env,
 )
-from midplane.scoring import HeuristicQualityScorer, QualityScorer
+from midplane.scoring import QualityScorer, outputs_with_score_breakdown, scorer_from_env
 from midplane.state import MidPlaneState, initial_state
 from midplane.store import Episode, EpisodeStore, episode_timestamp, open_store
 
@@ -723,10 +723,11 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             "trace": full_trace,
             "error": error,
         }
-        scorer = deps.scorer if deps.scorer is not None else HeuristicQualityScorer()
+        scorer = deps.scorer if deps.scorer is not None else scorer_from_env()
         quality_score = scorer.score(score_state)
         created_at = state.get("created_at") or episode_timestamp()
         score_version = scorer.version
+        stored_outputs, attached_breakdown = outputs_with_score_breakdown(output, scorer, score_state)
         episode = Episode(
             run_id=str(state["run_id"]),
             source=str(state["source"]),
@@ -734,7 +735,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             plan=dict(plan),
             tool_calls=tool_calls,
             model_choices=model_choices,
-            outputs=dict(output) if isinstance(output, dict) else {"value": output},
+            outputs=stored_outputs,
             cost=dict(cost),
             latency_ms=latency_ms,
             outcome=str(outcome),
@@ -767,7 +768,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             "trace": [event],
             "latency_ms": latency_ms,
             "outcome": outcome,
-            "output": output if isinstance(output, dict) else {},
+            "output": stored_outputs if attached_breakdown else (output if isinstance(output, dict) else {}),
             "cost": cost,
             "quality_score": quality_score,
             "score_version": score_version,
@@ -922,7 +923,7 @@ def _start_run(
         route_table=route_table if route_table is not None else route_table_from_env(),
         budget=budget if budget is not None else budget_from_env(),
         tools=tool_allowlist(),
-        scorer=scorer if scorer is not None else HeuristicQualityScorer(),
+        scorer=scorer if scorer is not None else scorer_from_env(),
         retrieval_enabled=enabled,
         episode_memory=memory,
         decision_traces=traces,
