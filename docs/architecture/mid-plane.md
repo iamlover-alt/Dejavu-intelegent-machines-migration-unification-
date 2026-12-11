@@ -153,6 +153,8 @@ Scoring is three layers. The slice ships layer 1 only.
 2. **Task rubric.** Role-specific checks. For `code_review`, findings have to cite the input under review. Rubric text comes from the guild prompts once those prompts define done-ness for a role.
 3. **Judge model.** A later evaluator writes `quality_score` and stores its reasoning with the score. The judge's own run is its own episode. The column that holds the reasoning follows the episode schema.
 
+`rubric-v1` is the deterministic layer-2 rubric, specified in [quality-rubric.md](quality-rubric.md). It stays off unless `MIDPLANE_SCORER=rubric-v1`. The running default remains the heuristic in the [flywheel doc](episode-flywheel.md). The layer-3 judge is still absent: the rubric reserves a weight for it and does not call a model.
+
 > RECONCILE with `episode_schema.sql` for the score's type and scale. If the column is not a float in `[0, 1]`, the stub function changes and the reserved `1.0` convention changes with it.
 >
 > RECONCILE with `dev_guild_prompt_templates.md` for rubric text.
@@ -286,5 +288,6 @@ Questions none of those artifacts are known to answer. Platform Architect owns t
 ## Related documents
 
 - [README](../../README.md)
+- [Quality rubric v1](quality-rubric.md)
 - [First vertical slice](first-slice.md)
 - [90-day tracker](../plan/90-day-tracker.md)
