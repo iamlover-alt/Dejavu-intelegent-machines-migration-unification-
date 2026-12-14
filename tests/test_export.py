@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from midplane.export import export_train_eval, main, split_episodes
 from midplane.store import Episode, SqliteEpisodeStore
+from midplane.training_export_gate import TrainingExportDenied
 
 
 def make_episode(index: int, *, outcome: str = "success", quality: float = 0.5) -> Episode:
@@ -54,29 +53,25 @@ def test_filters_and_fraction_bounds():
 
 
 def test_export_writes_jsonl_keyed_by_run_id(tmp_path):
+    """The split writer refuses until a sign-off covers the rows.
+
+    The disjoint-file behavior with a fixture sign-off is covered in
+    tests/test_training_export_gate.py. This test is the default path.
+    """
+
     database = tmp_path / "episodes.sqlite"
     store = SqliteEpisodeStore(str(database))
     for i in range(50):
         store.upsert(make_episode(i))
     store.close()
-    train_count, eval_count = export_train_eval(
-        out_dir=tmp_path / "out",
-        eval_fraction=0.3,
-        database_url=f"sqlite:///{database}",
-    )
-    assert train_count + eval_count == 50
-    rows = {
-        name: [json.loads(line) for line in (tmp_path / "out" / f"{name}.jsonl").read_text().splitlines()]
-        for name in ("train", "eval")
-    }
-    assert len(rows["train"]) == train_count and len(rows["eval"]) == eval_count
-    train_ids = {row["episode_id"] for row in rows["train"]}
-    eval_ids = {row["episode_id"] for row in rows["eval"]}
-    assert train_ids.isdisjoint(eval_ids)
-    assert train_ids | eval_ids == {f"run-{i:04d}" for i in range(50)}
-    sample = (rows["train"] or rows["eval"])[0]
-    assert sample["messages"][0]["role"] == "user"
-    assert sample["messages"][1]["role"] == "assistant"
+    with pytest.raises(TrainingExportDenied) as caught:
+        export_train_eval(
+            out_dir=tmp_path / "out",
+            eval_fraction=0.3,
+            database_url=f"sqlite:///{database}",
+        )
+    assert caught.value.decision.reason_codes == ("no_sign_off",)
+    assert not (tmp_path / "out").exists()
 
 
 def test_cli_prints_counts_and_rejects_bad_fraction(tmp_path, capsys):
@@ -85,6 +80,7 @@ def test_cli_prints_counts_and_rejects_bad_fraction(tmp_path, capsys):
     store.upsert(make_episode(1))
     store.close()
     url = f"sqlite:///{database}"
-    assert main(["--out-dir", str(tmp_path / "o"), "--database", url]) == 0
-    assert capsys.readouterr().out.startswith("train=")
+    assert main(["--out-dir", str(tmp_path / "o"), "--database", url]) == 3
+    assert capsys.readouterr().err.strip() == "training export denied: no_sign_off"
+    assert not (tmp_path / "o").exists()
     assert main(["--out-dir", str(tmp_path / "o"), "--database", url, "--eval-fraction", "2"]) == 2
