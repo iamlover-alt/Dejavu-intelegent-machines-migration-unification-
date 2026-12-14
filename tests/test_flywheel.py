@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import pytest
 
 from midplane.ddl import POSTGRES_EPISODE_INDEX_DDL
 from midplane.export import export_episodes, main, training_record
+from midplane.training_export_gate import TrainingExportDenied
 from midplane.scoring import HeuristicQualityScorer, StubQualityScorer
 from midplane.store import Episode, SqliteEpisodeStore, resolve_database_url
 
@@ -95,15 +97,17 @@ def test_export_jsonl_respects_filters(tmp_path):
     store.upsert(_episode("drop-time", score=0.9, created_at="2026-11-01T00:00:00.000000Z", source="app"))
     store.close()
     destination = tmp_path / "train.jsonl"
-    count = export_episodes(
-        destination=destination,
-        since="2026-11-20T00:00:00.000000Z",
-        min_score=0.5,
-        source="app",
-        database_url=url,
-    )
-    assert count == 1
-    record = json.loads(destination.read_text().splitlines()[0])
+    with pytest.raises(TrainingExportDenied) as caught:
+        export_episodes(
+            destination=destination,
+            since="2026-11-20T00:00:00.000000Z",
+            min_score=0.5,
+            source="app",
+            database_url=url,
+        )
+    assert caught.value.decision.reason_codes == ("no_sign_off",)
+    assert not destination.exists()
+    record = training_record(store_get(url, "keep"))
     assert record["episode_id"] == "keep"
     assert record["score"] == 0.8
     assert record["score_version"] == "heuristic-v0"
@@ -112,7 +116,6 @@ def test_export_jsonl_respects_filters(tmp_path):
     assert "+print('ok')" in record["prompt"]
     assert record["messages"][1]["role"] == "assistant"
     assert record["prompt"] == record["messages"][0]["content"]
-    assert training_record(store_get(url, "keep"))["episode_id"] == "keep"
 
 
 def store_get(url: str, run_id: str) -> Episode:
@@ -132,9 +135,9 @@ def test_export_cli(tmp_path, capsys):
     store.close()
     destination = tmp_path / "out.jsonl"
     code = main(["--database", f"sqlite:///{database}", "--min-score", "0.5", "--source", "dev_guild", "--out", str(destination)])
-    assert code == 0
-    assert capsys.readouterr().err.strip() == "1"
-    assert destination.read_text().count("\n") == 1
+    assert code == 3
+    assert capsys.readouterr().err.strip() == "training export denied: no_sign_off"
+    assert not destination.exists()
 
 
 def test_database_url_beats_the_midplane_name(monkeypatch):
