@@ -1,0 +1,271 @@
+version: v0
+templates_file: dev_guild_prompt_templates.md
+templates_present: false
+flag:
+  name: MIDPLANE_DEV_GUILD_CATALOG
+  default: false
+unknown_roles:
+  policy: placeholder
+  ids: []
+roles:
+  - id: code_review
+    kind: worker
+    status: defined
+    purpose: Review a unified diff and return a summary, findings, and a confidence value.
+    task_type: code_review
+    prompt_ref: code_review
+    aliases:
+      - review
+      - code-review
+    roster_id: null
+    episode_source: dev_guild
+    gateway_source: app
+    persists_episode: true
+    defined_in:
+      - midplane/graph.py
+      - midplane/prompts/__init__.py
+      - docs/architecture/first-slice.md
+      - docs/architecture/mid-plane.md
+    subgraph:
+      module: midplane.graph
+      node: code_review
+      on_main_supervisor: true
+      sequence:
+        - supervisor
+        - router
+        - code_review
+        - episode_writer
+    inputs:
+      - name: role
+        type: string
+        required: true
+        description: Task role. code_review and review select this worker. The gateway also accepts code-review.
+      - name: repo
+        type: string
+        required: true
+        description: Repository name passed through to the prompt.
+      - name: diff
+        type: string
+        required: true
+        description: Unified diff under review. The gateway rejects a blank diff.
+      - name: instructions
+        type: string
+        required: true
+        description: Review instructions. The gateway default is "Review this diff."
+    outputs:
+      - name: summary
+        type: string
+        required: true
+        description: Non-empty review summary.
+      - name: findings
+        type: list
+        required: true
+        description: Non-empty list of objects with severity (info, warn, or block), detail, and ref.
+      - name: confidence
+        type: number
+        required: true
+        description: Number from 0 to 1.
+    allowed_tools: []
+    safety:
+      broker_credentials: false
+      trading_tool: false
+      bypass_consent: false
+      bypass_training_export: false
+      real_money: false
+      notes:
+        - The tool allowlist is empty. No read-only repository tool is registered.
+        - Broker credentials and broker clients are not available to this role.
+        - This role cannot bypass consent or start a training export.
+        - A gateway run stores source app. A direct slice run defaults to dev_guild.
+        - Trading stays paper-only. This role has no path to a broker.
+
+  - id: schema_agent
+    kind: worker
+    status: defined
+    purpose: Answer a schema, connector, or integration question from the registries and return utilization strategies.
+    task_type: schema_agent
+    prompt_ref: schema_agent
+    aliases:
+      - schema
+      - schema-agent
+    roster_id: schema-agent
+    episode_source: dev_guild
+    gateway_source: dev_guild
+    persists_episode: true
+    defined_in:
+      - midplane/agents/schema_agent.py
+      - midplane/prompts/schema_agent.md
+      - midplane/graph.py
+      - midplane/gateway/roster.json
+      - docs/architecture/schema-agent.md
+    subgraph:
+      module: midplane.graph
+      node: schema_agent
+      on_main_supervisor: true
+      sequence:
+        - supervisor
+        - router
+        - schema_agent
+        - episode_writer
+    inputs:
+      - name: role
+        type: string
+        required: true
+        description: schema_agent or schema. The gateway agent name and the roster id are schema-agent.
+      - name: goal
+        type: string
+        required: true
+        description: The question. The gateway accepts input.goal or a non-default input.instructions.
+      - name: constraints
+        type: object
+        required: false
+        description: allow_writes, allow_side_effects, and real_money. Each defaults to false. real_money true does not enable live trading.
+    outputs:
+      - name: agent
+        type: string
+        required: true
+        description: schema_agent
+      - name: agent_version
+        type: string
+        required: true
+        description: Worker version. v0 in this tree.
+      - name: prompt_ref
+        type: string
+        required: true
+        description: schema_agent
+      - name: prompt_version
+        type: string
+        required: true
+        description: Version line from midplane/prompts/schema_agent.md.
+      - name: goal
+        type: string
+        required: true
+        description: The goal that was planned.
+      - name: summary
+        type: string
+        required: true
+        description: Short plan summary from the tool results.
+      - name: schemas
+        type: list
+        required: true
+        description: Schema registry entries the tools looked up.
+      - name: connectors
+        type: list
+        required: true
+        description: Connectors select_connectors kept.
+      - name: excluded_connectors
+        type: list
+        required: true
+        description: Connectors select_connectors dropped, with reasons.
+      - name: strategies
+        type: list
+        required: true
+        description: Two to four utilization strategies.
+    allowed_tools:
+      - lookup_schema
+      - search_schemas
+      - list_connectors
+      - select_connectors
+      - plan_utilization
+    safety:
+      broker_credentials: false
+      trading_tool: false
+      bypass_consent: false
+      bypass_training_export: false
+      real_money: false
+      notes:
+        - The five tools read registries. They do not call a broker or the trading control service.
+        - select_connectors never selects a connector whose real_money flag is true.
+        - allow_writes and allow_side_effects default to false.
+        - Setting real_money true does not enable live trading.
+        - This role cannot bypass consent or start a training export.
+        - Paper trading stays behind the external control service.
+
+  - id: website
+    kind: worker
+    status: defined
+    purpose: Audit a Squarespace site, write page copy, or return an implementation guide from the rule core.
+    task_type: website_design
+    prompt_ref: website
+    aliases:
+      - website_design
+      - squarespace
+      - website_agent
+    roster_id: null
+    episode_source: dev_guild
+    gateway_source: null
+    persists_episode: false
+    defined_in:
+      - midplane/guild/registry.py
+      - midplane/guild/graph.py
+      - midplane/guild/prompts.py
+      - midplane/agents/website/agent.py
+      - docs/agents/website-agent.md
+    subgraph:
+      module: midplane.guild.graph
+      node: website
+      on_main_supervisor: false
+      sequence:
+        - supervisor
+        - router
+        - website
+    inputs:
+      - name: action
+        type: string
+        required: true
+        description: audit, write_copy, or implementation_guide.
+      - name: text
+        type: string
+        required: false
+        description: Free text the guild supervisor matches for a website or design request.
+      - name: role
+        type: string
+        required: false
+        description: website, website_design, squarespace, or website_agent.
+      - name: snapshot
+        type: object
+        required: false
+        description: SiteSnapshot. The worker requires it when action is audit.
+      - name: page
+        type: string
+        required: false
+        description: Page name for write_copy. The worker default is home.
+      - name: brief
+        type: object
+        required: false
+        description: CopyBrief for write_copy.
+      - name: target
+        type: string
+        required: false
+        description: build or refine for implementation_guide. The worker default is build.
+    outputs:
+      - name: action
+        type: string
+        required: true
+        description: The action the rule core ran.
+      - name: worker
+        type: string
+        required: true
+        description: website
+      - name: result
+        type: object
+        required: true
+        description: AuditReport, PageCopy, or ImplementationGuide from the rule core.
+      - name: provider
+        type: object
+        required: true
+        description: accepted, model_id, and error. The rule-core result stands unless the provider echoes it.
+    allowed_tools: []
+    safety:
+      broker_credentials: false
+      trading_tool: false
+      bypass_consent: false
+      bypass_training_export: false
+      real_money: false
+      notes:
+        - The tool allowlist is empty. The worker does not change DNS, buy a plan, or sign in.
+        - executed on an implementation guide is false.
+        - The worker refuses a model provider other than fake, so a run cannot call a paid API.
+        - Trading copy stays paper-only. This role has no broker credentials.
+        - This graph does not write an episode and does not call the training export.
+        - This role cannot bypass consent.
