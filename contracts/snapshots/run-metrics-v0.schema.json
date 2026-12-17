@@ -1,0 +1,428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.midplane.local/run-metrics/v0",
+  "title": "RunMetrics",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "version",
+    "run_id",
+    "thread_id",
+    "source",
+    "role",
+    "outcome",
+    "latency_ms",
+    "tool_call_count",
+    "error_count",
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "cost_usd",
+    "approver_roles",
+    "spans",
+    "metrics",
+    "episode"
+  ],
+  "properties": {
+    "record": {
+      "type": "string",
+      "const": "run_metrics"
+    },
+    "version": {
+      "type": "string",
+      "const": "v0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "thread_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "dev_guild",
+        "trading",
+        "app"
+      ]
+    },
+    "role": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "success",
+        "error",
+        "not_executed"
+      ]
+    },
+    "latency_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tool_call_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "error_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "input_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "output_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cached_tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cost_usd": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{8}$"
+        }
+      ]
+    },
+    "approver_roles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+      }
+    },
+    "spans": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/span"
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/metric"
+      }
+    },
+    "episode": {
+      "$ref": "#/$defs/episode_fields"
+    }
+  },
+  "$defs": {
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "span_id",
+        "parent_span_id",
+        "latency_ms",
+        "attributes"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "midplane.run",
+            "midplane.node.supervisor",
+            "midplane.node.router",
+            "midplane.node.retrieve_context",
+            "midplane.node.code_review",
+            "midplane.node.schema_agent",
+            "midplane.node.clearance",
+            "midplane.node.episode_writer",
+            "midplane.node.website",
+            "midplane.model_call",
+            "midplane.tool_call",
+            "midplane.approval"
+          ]
+        },
+        "span_id": {
+          "type": "string",
+          "pattern": "^span_[0-9]+$"
+        },
+        "parent_span_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "run_id": {
+              "type": "string"
+            },
+            "thread_id": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "dev_guild",
+                "trading",
+                "app"
+              ]
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "success",
+                "error",
+                "not_executed"
+              ]
+            },
+            "node": {
+              "type": "string",
+              "enum": [
+                "supervisor",
+                "router",
+                "retrieve_context",
+                "code_review",
+                "schema_agent",
+                "clearance",
+                "episode_writer",
+                "website"
+              ]
+            },
+            "latency_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "model_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "success",
+                "error",
+                "not_executed"
+              ]
+            },
+            "input_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "output_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cached_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tool_name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "approver_role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "cost_usd": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{8}$"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "unit",
+        "value",
+        "labels"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "midplane_run_total",
+            "midplane_run_latency_ms",
+            "midplane_node_latency_ms",
+            "midplane_tool_call_total",
+            "midplane_model_call_total",
+            "midplane_tokens_total",
+            "midplane_error_total",
+            "midplane_tool_error_total",
+            "midplane_escalation_total",
+            "midplane_quality_score",
+            "midplane_run_cost"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "counter",
+            "histogram"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "count",
+            "ms",
+            "tokens",
+            "usd",
+            "score"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{8}$"
+            }
+          ]
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "dev_guild",
+                "trading",
+                "app"
+              ]
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "success",
+                "error",
+                "not_executed"
+              ]
+            },
+            "node": {
+              "type": "string",
+              "enum": [
+                "supervisor",
+                "router",
+                "retrieve_context",
+                "code_review",
+                "schema_agent",
+                "clearance",
+                "episode_writer",
+                "website"
+              ]
+            },
+            "direction": {
+              "type": "string",
+              "enum": [
+                "input",
+                "output",
+                "cached"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "episode_fields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "latency_ms",
+        "outcome",
+        "quality_score",
+        "cost_usd",
+        "trace_nodes"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "success",
+            "error",
+            "not_executed"
+          ]
+        },
+        "quality_score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cost_usd": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{8}$"
+            }
+          ]
+        },
+        "trace_nodes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "supervisor",
+              "router",
+              "retrieve_context",
+              "code_review",
+              "schema_agent",
+              "clearance",
+              "episode_writer",
+              "website"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
