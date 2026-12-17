@@ -235,6 +235,8 @@ Operators and the episode store see the same run.
 
 Illustrative metric names, so dashboards and tests have a target: `midplane_run_total`, `midplane_run_latency_ms`, `midplane_run_cost`, `midplane_model_call_total`, `midplane_tool_error_total`, `midplane_escalation_total`, `midplane_quality_score`.
 
+[Observability v0](observability-v0.md) names the spans, the labels, the redaction rules, and the run-metrics schema. `MIDPLANE_OBSERVABILITY` defaults to off. `cost_usd` on that record stays null until [pull request #30](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/30) supplies a priced decimal string. Writing that field onto the episode waits for [pull request #27](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/27).
+
 > RECONCILE with `integration_guide.md` if it already names the collector, the span schema, or the metric names.
 >
 > RECONCILE with `episode_example.json` for the on-episode trace shape.
@@ -280,11 +282,12 @@ Questions none of those artifacts are known to answer. Platform Architect owns t
 | 10 | The model catalog and the numeric cost, latency, and confidence thresholds |
 | 11 | Train/eval split rule: time-based or hash of `run_id` |
 | 12 | Episode retention and what is stripped before an episode is exported |
-| 13 | Tracing collector, if `integration_guide.md` does not name one |
+| 13 | Tracing collector, if `integration_guide.md` does not name one. [Observability v0](observability-v0.md) keeps an in-process record and does not pick a collector |
 | 14 | Whether a human must accept an episode into a training export, or a quality bar is sufficient |
 
 ## Related documents
 
 - [README](../../README.md)
 - [First vertical slice](first-slice.md)
+- [Observability v0](observability-v0.md)
 - [90-day tracker](../plan/90-day-tracker.md)

@@ -36,6 +36,7 @@ from midplane.integrations.nodeos import (
     priors_from_advisory,
 )
 from midplane.models import ModelError, ModelProvider, provider_from_env
+from midplane.ops.observability import observe_completed_run
 from midplane.prompts import (
     CODE_REVIEW_PROMPT_REF,
     render_code_review_prompt,
@@ -763,6 +764,25 @@ def build_graph(deps: GraphDeps, checkpointer=None):
                 ),
                 agent="episode_writer",
             )
+        try:
+            observe_completed_run(
+                run_id=str(state["run_id"]),
+                thread_id=str(state.get("thread_id") or ""),
+                source=str(state.get("source") or ""),
+                role=str(task.get("role") or ""),
+                outcome=str(outcome),
+                latency_ms=latency_ms,
+                quality_score=quality_score,
+                cost=cost if isinstance(cost, dict) else {},
+                trace=full_trace,
+                model_choices=model_choices,
+                tool_calls=tool_calls,
+            )
+        except Exception:
+            # The episode is already committed. A recorder failure must not
+            # change that row or fail the run. The flag-off path returns
+            # before it builds a record.
+            pass
         return {
             "trace": [event],
             "latency_ms": latency_ms,
