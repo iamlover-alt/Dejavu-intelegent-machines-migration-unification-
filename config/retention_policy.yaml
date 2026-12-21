@@ -1,0 +1,84 @@
+# Episode retention and pre-export redaction policy v0.
+# See docs/architecture/episode-retention-redaction-v0.md.
+#
+# PLACEHOLDER: William must confirm retention windows before replacing any
+# PLACEHOLDER sentinel with a day count. These sentinels are not a keep
+# period, an archive schedule, or a deletion schedule. The planner treats a
+# PLACEHOLDER window as unconfirmed and classifies the record as keep.
+#
+# dry_run and fail_closed stay true in v0. This file does not authorize a
+# database delete, a training export, or a bypass of the legal sign-off gate.
+schema_version: "retention-policy/v0"
+policy_version: "retention-redaction-v0"
+dry_run: true
+fail_closed: true
+sources:
+  dev_guild:
+    checkpoint:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+    episode:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+  trading:
+    checkpoint:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+    episode:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+  app:
+    checkpoint:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+    episode:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+  clearance:
+    checkpoint:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+    episode:
+      keep_days: PLACEHOLDER
+      archive_after_days: PLACEHOLDER
+      purge_after_days: PLACEHOLDER
+redaction:
+  fail_closed: true
+  clearance_allowlist:
+    - run_id
+    - source
+    - created_at
+    - outcome
+    - quality_score
+    - score_version
+    - latency_ms
+    - cost
+    - step_digests
+    - desk_ids
+    - gate_states
+    - approval_outcomes
+  consent_desks:
+    - cleanup
+    - deepswap
+    - did
+    - eleven
+    - kling
+    - otter
+    - runway
+    - sadtalker
+  biometric_terms:
+    - biometric
+    - face
+    - faces
+    - likeness
+    - recording
+    - recordings
+    - voice
+    - voices
