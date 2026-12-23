@@ -88,12 +88,19 @@ struct StatusBadge: View {
     var status: String?
 
     var body: some View {
-        Text(status ?? "unknown")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Theme.status(status).opacity(0.14))
-            .foregroundStyle(Theme.status(status))
-            .clipShape(Capsule())
+        HStack(spacing: 4) {
+            if let symbol = RunStatusLabel.symbolName(for: status) {
+                Image(systemName: symbol)
+                    .font(.caption.weight(.semibold))
+            }
+            Text(RunStatusLabel.display(status))
+                .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Theme.status(status).opacity(0.14))
+        .foregroundStyle(Theme.status(status))
+        .clipShape(Capsule())
+        .accessibilityLabel(RunStatusLabel.display(status))
     }
 }

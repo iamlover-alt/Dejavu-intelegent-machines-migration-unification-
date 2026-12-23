@@ -115,6 +115,26 @@ final class MockMidplaneClientTests: XCTestCase {
         XCTAssertEqual(notAnInteger, first.map { $0.id ?? "" })
     }
 
+    func testNotExecutedDiffEndsTheStreamWithoutAnError() async throws {
+        let client = MockMidplaneClient()
+        let created = try await client.createRun(sampleRequest(diff: "force-not-executed\n+print(\"ok\")\n"))
+        var names: [String] = []
+        for try await event in await client.runEvents(id: created.runId, lastEventID: nil) {
+            names.append(event.name ?? "")
+        }
+        XCTAssertEqual(names.last, "run.not_executed")
+        XCTAssertFalse(names.contains("run.completed"))
+        XCTAssertFalse(names.contains("run.failed"))
+
+        let run = try await client.getRun(id: created.runId)
+        XCTAssertEqual(run.status, .notExecuted)
+        XCTAssertNil(run.error)
+        XCTAssertNil(run.result)
+        let episodeID = try XCTUnwrap(run.episodeId)
+        let episode = try await client.getEpisode(id: episodeID)
+        XCTAssertEqual(episode.outcome, "not_executed")
+    }
+
     func testUnknownRunFailsWithARequestID() async throws {
         let client = MockMidplaneClient()
         do {

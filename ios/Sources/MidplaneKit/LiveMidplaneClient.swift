@@ -173,6 +173,8 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
     ///
     /// `lastEventID` is sent as `Last-Event-ID`. The server resumes after a known
     /// id and replays the whole log when the id is missing or unknown.
+    /// `run.completed`, `run.not_executed`, and `run.failed` end the stream.
+    /// This method returns after the first of those frames and does not reconnect.
     public func runEvents(id: String, lastEventID: String?) async -> AsyncThrowingStream<RunStreamEvent, Error> {
         let client = self.client
         let log = self.log
@@ -196,10 +198,18 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
                         await rates.store(Self.rateLimit(ok.headers))
                         let body = try ok.body.textEventStream
                         var parser = SSEParser()
+                        var terminal = false
                         for try await chunk in body {
                             try Task.checkCancellation()
                             for event in parser.append(bytes: chunk) {
                                 continuation.yield(event)
+                                if RunEventDecoder.isTerminal(event) {
+                                    terminal = true
+                                    break
+                                }
+                            }
+                            if terminal {
+                                break
                             }
                         }
                         continuation.finish()

@@ -222,6 +222,114 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(state.events.map(\.id), ["1", "2"])
     }
 
+    func testRunNotExecutedFrameDecodesAndEndsTheDetail() async throws {
+        let withEpisode = #"{"at":"2026-11-25T00:00:00Z","episode_id":"ep-1","run_id":"run-1","status":"not_executed"}"#
+        let decoded = try XCTUnwrap(
+            RunEventDecoder.decode(
+                name: Components.Schemas.RunEvent.EventPayload.run_notExecuted.rawValue,
+                data: withEpisode
+            )
+        )
+        guard case .runNotExecuted(let payload) = decoded else {
+            return XCTFail("expected run.not_executed")
+        }
+        XCTAssertEqual(payload.runId, "run-1")
+        XCTAssertEqual(payload.status, .notExecuted)
+        XCTAssertEqual(payload.status.rawValue, "not_executed")
+        XCTAssertEqual(payload.episodeId, "ep-1")
+        XCTAssertEqual(payload.at, "2026-11-25T00:00:00Z")
+        XCTAssertTrue(decoded.isTerminal)
+        XCTAssertEqual(
+            Components.Schemas.RunEvent.EventPayload.run_notExecuted.rawValue,
+            "run.not_executed"
+        )
+
+        let nulled = #"{"at":"2026-11-25T00:00:00Z","episode_id":null,"run_id":"run-1","status":"not_executed"}"#
+        guard case .runNotExecuted(let missingEpisode) = RunEventDecoder.decode(name: "run.not_executed", data: nulled) else {
+            return XCTFail("expected a null episode_id to decode")
+        }
+        XCTAssertNil(missingEpisode.episodeId)
+
+        let omitted = #"{"at":"2026-11-25T00:00:00Z","run_id":"run-1","status":"not_executed"}"#
+        guard case .runNotExecuted(let omittedEpisode) = RunEventDecoder.decode(name: "run.not_executed", data: omitted) else {
+            return XCTFail("expected an omitted episode_id to decode")
+        }
+        XCTAssertNil(omittedEpisode.episodeId)
+
+        XCTAssertNil(
+            RunEventDecoder.decode(
+                name: "run.not_executed",
+                data: #"{"at":"2026-11-25T00:00:00Z","run_id":"run-1","status":"succeeded"}"#
+            )
+        )
+
+        let record = try JSONDecoder().decode(
+            Components.Schemas.RunStatusResponse.self,
+            from: Data(
+                #"{"run_id":"run-1","status":"not_executed","task_type":"clearance","result":null,"episode_id":null,"client_ref":null,"error":null}"#
+                    .utf8
+            )
+        )
+        XCTAssertEqual(record.status, .notExecuted)
+        XCTAssertNil(record.error)
+        XCTAssertNil(record.result)
+
+        let frame = RunStreamEvent(id: "9", name: "run.not_executed", data: nulled)
+        XCTAssertTrue(RunEventDecoder.isTerminal(frame))
+        var state = RunDetailReducer.reduce(.idle, .event(frame))
+        XCTAssertEqual(state.status, "not_executed")
+        XCTAssertNil(state.runError)
+        XCTAssertNil(state.failure)
+        XCTAssertEqual(state.phase, .streaming)
+        let later = RunStreamEvent(id: "10", name: "node.started", data: #"{"at":"t","node":"clearance"}"#)
+        state = RunDetailReducer.reduce(state, .event(later))
+        XCTAssertEqual(state.status, "not_executed")
+        state = RunDetailReducer.reduce(state, .streamEnded)
+        XCTAssertEqual(state.phase, .finished)
+
+        let client = MockMidplaneClient()
+        let created = try await client.createRun(
+            .init(taskType: "code_review", input: .init(diff: "force-not-executed\n"))
+        )
+        var actions: [RunDetailAction] = []
+        for await action in RunDetailLoader.load(runID: created.runId, client: client) {
+            actions.append(action)
+        }
+        let loaded = RunDetailReducer.fold(actions)
+        XCTAssertEqual(loaded.phase, .finished)
+        XCTAssertEqual(loaded.status, "not_executed")
+        XCTAssertNil(loaded.runError)
+        XCTAssertNil(loaded.failure)
+        XCTAssertEqual(loaded.events.last?.name, "run.not_executed")
+        XCTAssertFalse(loaded.events.contains { $0.name == "run.completed" || $0.name == "run.failed" })
+        XCTAssertEqual(loaded.episodeID, created.runId)
+    }
+
+    func testRunStatusLabelsMapNotExecutedAsTerminalAndNotAFailure() {
+        XCTAssertEqual(RunStatusLabel.display(.queued), "Queued")
+        XCTAssertEqual(RunStatusLabel.display(.running), "Running")
+        XCTAssertEqual(RunStatusLabel.display(.succeeded), "Succeeded")
+        XCTAssertEqual(RunStatusLabel.display(.failed), "Failed")
+        XCTAssertEqual(RunStatusLabel.display(.notExecuted), "Not executed")
+        XCTAssertEqual(RunStatusLabel.display("not_executed"), "Not executed")
+        XCTAssertEqual(RunStatusLabel.display(nil as String?), "unknown")
+        XCTAssertEqual(RunStatusLabel.display("schema_agent"), "schema_agent")
+
+        XCTAssertEqual(RunStatusLabel.symbolName(.notExecuted), "minus.circle")
+        XCTAssertNil(RunStatusLabel.symbolName(.failed))
+        XCTAssertNil(RunStatusLabel.symbolName(.succeeded))
+        XCTAssertEqual(RunStatusLabel.symbolName(for: "not_executed"), "minus.circle")
+        XCTAssertNil(RunStatusLabel.symbolName(for: "failed"))
+
+        XCTAssertTrue(RunStatusLabel.isTerminal(.notExecuted))
+        XCTAssertTrue(RunStatusLabel.isTerminal(.succeeded))
+        XCTAssertTrue(RunStatusLabel.isTerminal(.failed))
+        XCTAssertFalse(RunStatusLabel.isTerminal(.queued))
+        XCTAssertFalse(RunStatusLabel.isTerminal(.running))
+        XCTAssertTrue(RunStatusLabel.isTerminal("not_executed"))
+        XCTAssertFalse(RunStatusLabel.isTerminal("running"))
+    }
+
     func testFactorySwitchesBetweenMockAndLive() {
         let store = InMemoryAPIKeyStore()
         let mock = MidplaneClientFactory.make(mode: .mock, baseURL: MidplaneConfiguration.localCompose, keyStore: store)
