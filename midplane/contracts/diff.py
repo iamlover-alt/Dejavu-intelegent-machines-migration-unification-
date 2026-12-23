@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from midplane.contracts.schemas import decision_trace_schema, episode_record_schema, ops_event_schema
+from midplane.ops.observability import run_metrics_schema
 from midplane.gateway.export_openapi import schema_dict
 from midplane.schema_registry.build import repo_root
 
@@ -17,6 +18,7 @@ OPENAPI_SNAPSHOT = "openapi-v0.1.0.yaml"
 EPISODE_SNAPSHOT = "episode-record-v0.schema.json"
 TRACE_SNAPSHOT = "decision-trace-v0.schema.json"
 OPS_SNAPSHOT = "ops-event-v0.schema.json"
+RUN_METRICS_SNAPSHOT = "run-metrics-v0.schema.json"
 AGENTS_SNAPSHOT = "agents-v0.json"
 CONNECTORS_SNAPSHOT = "connectors-v0.json"
 CLEARANCE_STATES_SNAPSHOT = "clearance-states-v0.json"
@@ -248,6 +250,7 @@ def collect_report(root: Path | None = None) -> Report:
     report.extend(_schema_report(snap / EPISODE_SNAPSHOT, episode_record_schema(), "episode-record", "client"))
     report.extend(_schema_report(snap / TRACE_SNAPSHOT, decision_trace_schema(), "decision-trace", "internal"))
     report.extend(_schema_report(snap / OPS_SNAPSHOT, ops_event_schema(), "ops-event", "internal"))
+    report.extend(_schema_report(snap / RUN_METRICS_SNAPSHOT, run_metrics_schema(), "run-metrics", "internal"))
     report.extend(_list_report(snap / AGENTS_SNAPSHOT, live_agents(), "agents", "id", "client"))
     report.extend(_list_report(snap / CONNECTORS_SNAPSHOT, live_connectors(), "connectors", "name", "internal"))
     report.extend(_clearance_states_report(snap / CLEARANCE_STATES_SNAPSHOT))
@@ -327,6 +330,7 @@ def write_snapshots(root: Path | None = None) -> list[Path]:
         EPISODE_SNAPSHOT: episode_record_schema(),
         TRACE_SNAPSHOT: decision_trace_schema(),
         OPS_SNAPSHOT: ops_event_schema(),
+        RUN_METRICS_SNAPSHOT: run_metrics_schema(),
         AGENTS_SNAPSHOT: live_agents(),
         CONNECTORS_SNAPSHOT: live_connectors(),
         CLEARANCE_STATES_SNAPSHOT: live_clearance_states(),
