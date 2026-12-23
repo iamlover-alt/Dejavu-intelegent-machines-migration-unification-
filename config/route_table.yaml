@@ -1,0 +1,109 @@
+# Versioned route table v0. See docs/architecture/model-routing-v0.md.
+#
+# PLACEHOLDER: William must confirm the catalog and current provider pricing
+# before any external entry leaves status: placeholder. A PLACEHOLDER sentinel
+# is not a context window, a USD cap, or a latency budget. It is not a quote
+# and it is not an invoice. This file holds no credentials and no API keys.
+#
+# MIDPLANE_ROUTE_CATALOG defaults off. Loading this file does not switch the
+# router. The graph keeps its cost-then-latency policy until a later change
+# reads the flag and passes CatalogRoutingPolicy.
+#
+# min_confidence 0.5 matches midplane.routing.DEFAULT_BUDGET so the field is a
+# valid float. It is the local stand-in until William sets a per-task number.
+# Ranks on placeholder rows are ordering slots so the file validates. They are
+# not prices, and those rows are excluded from selection.
+
+schema_version: "route-table/v0"
+catalog_version: "catalog-v0"
+
+models:
+  - id: fake-small
+    provider: local
+    local: true
+    task_types:
+      - code_review
+      - schema_agent
+      - clearance
+    cost_rank: 0
+    latency_rank: 0
+    max_context_tokens: PLACEHOLDER
+    supports_json: true
+    status: active
+
+  - id: fake-large
+    provider: local
+    local: true
+    task_types:
+      - code_review
+      - schema_agent
+      - clearance
+    cost_rank: 1
+    latency_rank: 1
+    max_context_tokens: PLACEHOLDER
+    supports_json: true
+    status: active
+
+  # Slot only. status placeholder keeps this id out of primary and fallback.
+  - id: tier-fast-placeholder
+    provider: unconfirmed
+    local: false
+    task_types:
+      - code_review
+      - schema_agent
+      - clearance
+    cost_rank: 2
+    latency_rank: 0
+    max_context_tokens: PLACEHOLDER
+    supports_json: false
+    status: placeholder
+
+  # Slot only. William names the provider and the model id before activation.
+  - id: tier-strong-placeholder
+    provider: unconfirmed
+    local: false
+    task_types:
+      - code_review
+      - schema_agent
+      - clearance
+    cost_rank: 3
+    latency_rank: 1
+    max_context_tokens: PLACEHOLDER
+    supports_json: false
+    status: placeholder
+
+task_policies:
+  code_review:
+    max_cost_usd: PLACEHOLDER
+    max_latency_ms: PLACEHOLDER
+    min_confidence: 0.5
+    high_impact: false
+    fallback_on:
+      - timeout
+      - provider_error
+      - unparseable
+    escalate_on:
+      - low_confidence
+  schema_agent:
+    max_cost_usd: PLACEHOLDER
+    max_latency_ms: PLACEHOLDER
+    min_confidence: 0.5
+    high_impact: false
+    fallback_on:
+      - timeout
+      - provider_error
+      - unparseable
+    escalate_on:
+      - low_confidence
+  clearance:
+    max_cost_usd: PLACEHOLDER
+    max_latency_ms: PLACEHOLDER
+    min_confidence: 0.5
+    high_impact: true
+    fallback_on:
+      - timeout
+      - provider_error
+      - unparseable
+    escalate_on:
+      - low_confidence
+      - high_impact
