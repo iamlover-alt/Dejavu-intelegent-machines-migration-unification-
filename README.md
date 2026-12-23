@@ -69,6 +69,7 @@ Writes `train.jsonl` and `eval.jsonl` in that same JSONL shape. The split is a d
 | [Episode flywheel v0](docs/architecture/episode-flywheel.md) | Postgres episodes, heuristic score, JSONL export, and `GET /v1/episodes` |
 | [Schema agent](docs/architecture/schema-agent.md) | Schema and connector registries, utilization plans, and the schema-agent worker |
 | [Retrieval layer](docs/architecture/retrieval.md) | Local embedder, episode / schema / trace stores, chaining, and `POST /v1/retrieve` |
+| [Device-bound approval verifier](docs/architecture/device-approval-verifier.md) | P-256 challenge, signature, and enrollment record for a gated step. Held off by default |
 | [Integration points](docs/architecture/integration-points.md) | Contracts for iOS Studio, Clearance, Rail, and NodeOS. Neighbours keep their domains |
 | [NodeOS active inference](docs/architecture/nodeos-active-inference.md) | Optional advisory prior. Ephemeral cohorts, metered messages, no actions |
 | [Contract changelog](docs/contracts/CHANGELOG.md) | How to regenerate snapshots and which changes are breaking |
