@@ -244,6 +244,32 @@ final class LiveMidplaneClientTests: XCTestCase {
         XCTAssertEqual(header, "3")
     }
 
+    func testUnauthorizedWithoutRateLimitHeadersStillMapsTheEnvelope() async throws {
+        let transport = ScriptedTransport(includeRateLimitHeaders: false) { request, _ in
+            let sent = request.headerFields[HTTPField.Name("X-Request-ID")!] ?? "req_missing"
+            let payload = """
+            {"error":{"code":"unauthorized","message":"Missing or invalid API key.","request_id":"\(sent)"}}
+            """
+            return (401, Data(payload.utf8), "application/json")
+        }
+        let client = LiveMidplaneClient(
+            keyStore: InMemoryAPIKeyStore(key: "secret-token"),
+            transport: transport
+        )
+        do {
+            _ = try await client.listAgents(limit: 1, cursor: nil)
+            XCTFail("expected unauthorized")
+        } catch let failure as GatewayFailure {
+            XCTAssertEqual(failure.statusCode, 401)
+            XCTAssertEqual(failure.code, "unauthorized")
+            XCTAssertEqual(failure.message, "Missing or invalid API key.")
+            let sent = await transport.requests.first?.headerFields[HTTPField.Name("X-Request-ID")!]
+            XCTAssertEqual(failure.requestID, sent)
+        } catch {
+            XCTFail("unexpected error \(error)")
+        }
+    }
+
     func testMissingKeyFailsBeforeTheTransport() async {
         let transport = ScriptedTransport { _, _ in
             XCTFail("transport should not be called")
@@ -284,9 +310,11 @@ private actor ScriptedTransport: ClientTransport {
     typealias Handler = @Sendable (HTTPRequest, Data) throws -> (Int, Data, String)
 
     private let handler: Handler
+    private let includeRateLimitHeaders: Bool
     private(set) var requests: [HTTPRequest] = []
 
-    init(handler: @escaping Handler) {
+    init(includeRateLimitHeaders: Bool = true, handler: @escaping Handler) {
+        self.includeRateLimitHeaders = includeRateLimitHeaders
         self.handler = handler
     }
 
@@ -302,7 +330,7 @@ private actor ScriptedTransport: ClientTransport {
         var headers = HTTPFields()
         let requestID = request.headerFields[HTTPField.Name("X-Request-ID")!] ?? "req_header"
         headers[HTTPField.Name("X-Request-ID")!] = requestID
-        if operationID != Operations.HealthzHealthzGet.id {
+        if includeRateLimitHeaders && operationID != Operations.HealthzHealthzGet.id {
             headers[HTTPField.Name("RateLimit-Limit")!] = "60"
             headers[HTTPField.Name("RateLimit-Remaining")!] = "59"
             headers[HTTPField.Name("RateLimit-Reset")!] = "30"

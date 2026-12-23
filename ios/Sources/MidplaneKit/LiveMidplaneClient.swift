@@ -33,7 +33,7 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
 
     public func healthz() async throws -> Components.Schemas.HealthResponse {
         let call = GatewayCall(requestID: Self.makeRequestID())
-        let output = try await Self.unwrapping(requestID: call.requestID) {
+        let output = try await Self.unwrapping(requestID: call.requestID, log: log) {
             try await GatewayContext.$current.withValue(call) {
                 try await client.healthzHealthzGet(.init(headers: .init(xRequestID: call.requestID)))
             }
@@ -63,7 +63,7 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
             )
         }
         let call = GatewayCall(requestID: Self.makeRequestID())
-        let output = try await Self.unwrapping(requestID: call.requestID) {
+        let output = try await Self.unwrapping(requestID: call.requestID, log: log) {
             try await GatewayContext.$current.withValue(call) {
                 try await client.createRunV1RunsPost(
                     .init(headers: .init(xRequestID: call.requestID), body: .json(body))
@@ -89,7 +89,7 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
 
     public func getRun(id: String) async throws -> Components.Schemas.RunStatusResponse {
         let call = GatewayCall(requestID: Self.makeRequestID())
-        let output = try await Self.unwrapping(requestID: call.requestID) {
+        let output = try await Self.unwrapping(requestID: call.requestID, log: log) {
             try await GatewayContext.$current.withValue(call) {
                 try await client.getRunV1RunsRunIdGet(
                     .init(path: .init(runId: id), headers: .init(xRequestID: call.requestID))
@@ -117,7 +117,7 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
 
     public func getEpisode(id: String) async throws -> Components.Schemas.EpisodeResponse {
         let call = GatewayCall(requestID: Self.makeRequestID())
-        let output = try await Self.unwrapping(requestID: call.requestID) {
+        let output = try await Self.unwrapping(requestID: call.requestID, log: log) {
             try await GatewayContext.$current.withValue(call) {
                 try await client.getEpisodeV1EpisodesEpisodeIdGet(
                     .init(path: .init(episodeId: id), headers: .init(xRequestID: call.requestID))
@@ -145,7 +145,7 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
 
     public func listAgents(limit: Int?, cursor: String?) async throws -> Components.Schemas.AgentPage {
         let call = GatewayCall(requestID: Self.makeRequestID())
-        let output = try await Self.unwrapping(requestID: call.requestID) {
+        let output = try await Self.unwrapping(requestID: call.requestID, log: log) {
             try await GatewayContext.$current.withValue(call) {
                 try await client.listAgentsV1AgentsGet(
                     .init(query: .init(limit: limit, cursor: cursor), headers: .init(xRequestID: call.requestID))
@@ -183,7 +183,7 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
             let task = Task {
                 let requestID = Self.makeRequestID()
                 do {
-                    let output = try await Self.unwrapping(requestID: requestID) {
+                    let output = try await Self.unwrapping(requestID: requestID, log: log) {
                         try await GatewayContext.$current.withValue(GatewayCall(requestID: requestID)) {
                             try await client.runEventsV1RunsRunIdEventsGet(
                                 .init(
@@ -335,14 +335,23 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
         )
     }
 
+    /// The generated client requires `RateLimit-*` on every documented 4xx, because
+    /// the contract marks those headers required. An unknown key never has a window,
+    /// and the gateway omits the headers. The body is still the error envelope, so
+    /// map that instead of dropping the status code.
     private static func unwrapping<T>(
         requestID: String,
+        log: any MidplaneLog,
         _ operation: () async throws -> T
     ) async throws -> T {
         do {
             return try await operation()
         } catch let error as ClientError {
             if let failure = error.underlyingError as? GatewayFailure {
+                throw failure
+            }
+            if let failure = await failure(from: error, requestID: requestID) {
+                log.log("code=\(failure.code ?? "-") request_id=\(failure.requestID ?? requestID)")
                 throw failure
             }
             throw GatewayFailure(
@@ -352,6 +361,31 @@ public final class LiveMidplaneClient: MidplaneClient, @unchecked Sendable {
                 requestID: requestID
             )
         }
+    }
+
+    private static func failure(from error: ClientError, requestID: String) async -> GatewayFailure? {
+        guard let response = error.response else {
+            return nil
+        }
+        let status = Int(response.status.code)
+        guard (400..<600).contains(status) else {
+            return nil
+        }
+        let data: Data
+        if let body = error.responseBody {
+            data = (try? await Data(collecting: body, upTo: 1_000_000)) ?? Data()
+        } else {
+            data = Data()
+        }
+        if let envelope = try? JSONDecoder().decode(Components.Schemas.GatewayErrorEnvelope.self, from: data) {
+            return GatewayFailure.decoded(statusCode: status, envelope: envelope)
+        }
+        return GatewayFailure(
+            statusCode: status,
+            code: nil,
+            message: error.causeDescription,
+            requestID: requestID
+        )
     }
 
     static func makeRequestID() -> String {
