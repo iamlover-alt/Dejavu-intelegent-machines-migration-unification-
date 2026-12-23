@@ -25,6 +25,8 @@ The command prints the episode id. With no API key it uses the built-in fake mod
 
 Routing thresholds, when you want to override the defaults: `MIDPLANE_MAX_COST`, `MIDPLANE_MAX_LATENCY_MS`, `MIDPLANE_MIN_CONFIDENCE`.
 
+`MIDPLANE_SCORER` chooses the episode quality scorer. Leave it unset to keep `heuristic-v0`. Set it to `rubric-v1` to score with the [quality rubric](docs/architecture/quality-rubric.md). The export command is the same either way.
+
 ## Run the gateway
 
 One command, with Postgres and a dev API key printed in the logs:
@@ -67,6 +69,7 @@ Writes `train.jsonl` and `eval.jsonl` in that same JSONL shape. The split is a d
 | [First vertical slice](docs/architecture/first-slice.md) | What to build first: supervisor → router → code-review worker → `episode_writer`, plus acceptance criteria and a test plan |
 | [Gateway API v0](docs/api/gateway-v0.md) | The HTTP contract an iOS app can build against, including auth v0 and the iOS checklist |
 | [Episode flywheel v0](docs/architecture/episode-flywheel.md) | Postgres episodes, heuristic score, JSONL export, and `GET /v1/episodes` |
+| [Quality rubric v1](docs/architecture/quality-rubric.md) | Weighted deterministic episode score, off unless `MIDPLANE_SCORER=rubric-v1` |
 | [Schema agent](docs/architecture/schema-agent.md) | Schema and connector registries, utilization plans, and the schema-agent worker |
 | [Retrieval layer](docs/architecture/retrieval.md) | Local embedder, episode / schema / trace stores, chaining, and `POST /v1/retrieve` |
 | [Integration points](docs/architecture/integration-points.md) | Contracts for iOS Studio, Clearance, Rail, and NodeOS. Neighbours keep their domains |
