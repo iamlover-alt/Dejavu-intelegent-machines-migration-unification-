@@ -1,0 +1,82 @@
+{
+  "run_id": "00000000-0000-0000-0000-000000000001",
+  "source": "dev_guild",
+  "inputs": {
+    "role": "code_review",
+    "repo": "local",
+    "diff": "diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py\n@@\n+return 1\n",
+    "instructions": "Review this diff."
+  },
+  "plan": {
+    "steps": ["code_review"]
+  },
+  "tool_calls": [],
+  "model_choices": [
+    {
+      "kind": "route",
+      "task_type": "code_review",
+      "primary": "fake-small",
+      "fallback": "fake-large",
+      "criteria": {
+        "task_type": "code_review",
+        "cost": 1.0,
+        "latency": 30000,
+        "confidence": 0.0
+      }
+    }
+  ],
+  "outputs": {
+    "summary": "Reviewed diff (4 lines).",
+    "findings": [
+      {
+        "severity": "info",
+        "detail": "No blocking issues in the added lines.",
+        "ref": "diff"
+      }
+    ],
+    "confidence": 0.8
+  },
+  "cost": {
+    "input_tokens": 10,
+    "output_tokens": 4,
+    "total_usd": 0.001,
+    "by_model": {
+      "fake-small": 0.001
+    }
+  },
+  "latency_ms": 12,
+  "outcome": "success",
+  "quality_score": 0.99,
+  "trace": [
+    {
+      "node": "supervisor",
+      "event": "end",
+      "outcome": "success",
+      "latency_ms": 0,
+      "at": "2026-11-21T12:00:00.000000Z"
+    },
+    {
+      "node": "episode_writer",
+      "event": "end",
+      "outcome": "success",
+      "latency_ms": 0,
+      "at": "2026-11-21T12:00:00.000001Z",
+      "node_sequence": ["supervisor", "router", "code_review", "episode_writer"],
+      "model_choices": [],
+      "tokens": {
+        "input_tokens": 10,
+        "output_tokens": 4
+      },
+      "cost": {
+        "input_tokens": 10,
+        "output_tokens": 4,
+        "total_usd": 0.001,
+        "by_model": {
+          "fake-small": 0.001
+        }
+      }
+    }
+  ],
+  "score_version": "heuristic-v0",
+  "created_at": "2026-11-21T12:00:00.000000Z"
+}

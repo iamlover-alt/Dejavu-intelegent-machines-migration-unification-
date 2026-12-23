@@ -18,7 +18,6 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Mapping
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -26,6 +25,7 @@ from langgraph.graph import END, START, StateGraph
 
 from midplane.agents.schema_agent import AGENT_NAME, build_schema_result
 from midplane.connectors import ConnectorConstraints
+from midplane.episode_schema import canonical_cost, canonical_episode_fields
 from midplane.integrations.approvals import approvals_enabled_from_env
 from midplane.integrations.clearance import FakeClearanceAdapter, perform_clearance
 from midplane.integrations.nodeos import (
@@ -162,7 +162,9 @@ def parse_review(text: str) -> dict | None:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    """UTC timestamp stored on episode trace events. Same form as created_at."""
+
+    return episode_timestamp()
 
 
 def _timing(node: str, started: float, state: Mapping, *, outcome: str = "success", **event_fields: object) -> dict:
@@ -687,7 +689,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         output = state.get("output") or {}
         tool_calls = list(state.get("tool_calls") or [])
         model_choices = list(state.get("model_choices") or [])
-        cost = state.get("cost") or _empty_cost()
+        cost = canonical_cost(state.get("cost"))
         plan = state.get("plan") or {}
         task = state.get("task") or {}
         elapsed = int((time.perf_counter() - started) * 1000)
@@ -727,15 +729,15 @@ def build_graph(deps: GraphDeps, checkpointer=None):
         quality_score = scorer.score(score_state)
         created_at = state.get("created_at") or episode_timestamp()
         score_version = scorer.version
-        episode = Episode(
+        fields = canonical_episode_fields(
             run_id=str(state["run_id"]),
             source=str(state["source"]),
-            inputs=dict(task),
-            plan=dict(plan),
+            inputs=task,
+            plan=plan,
             tool_calls=tool_calls,
             model_choices=model_choices,
-            outputs=dict(output) if isinstance(output, dict) else {"value": output},
-            cost=dict(cost),
+            output=output,
+            cost=cost,
             latency_ms=latency_ms,
             outcome=str(outcome),
             quality_score=quality_score,
@@ -743,6 +745,7 @@ def build_graph(deps: GraphDeps, checkpointer=None):
             score_version=score_version,
             created_at=str(created_at),
         )
+        episode = Episode(**fields)
         deps.store.upsert(episode)
         if deps.episode_memory is not None:
             deps.episode_memory.index_episode(episode)
