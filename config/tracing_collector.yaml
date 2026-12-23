@@ -1,0 +1,73 @@
+# Tracing collector and span export contract v0.
+# See docs/architecture/tracing-collector-v0.md.
+#
+# Open Question #13 in docs/architecture/mid-plane.md: tracing collector, if
+# integration_guide.md does not name one.
+# RECONCILE with integration_guide.md if that artifact names a collector.
+#
+# MIDPLANE_TRACING_COLLECTOR_ENABLED defaults off. sink stays "none".
+# With the flag off, export writes no files and opens no sockets.
+# This file stores no secrets, endpoints, or auth header values.
+# headers_env maps a header name to an environment variable NAME only.
+contract_version: "tracing-collector-v0"
+enabled: false
+sink: "none"
+sample_rate: 1.0
+max_spans_per_envelope: 256
+timeout_seconds: 2.0
+jsonl_path: null
+otlp_endpoint: null
+otlp_allow_insecure: false
+headers_env: {}
+allowed_span_names:
+  - midplane.run
+  - midplane.node.supervisor
+  - midplane.node.router
+  - midplane.node.retrieve_context
+  - midplane.node.code_review
+  - midplane.node.schema_agent
+  - midplane.node.clearance
+  - midplane.node.episode_writer
+  - midplane.node.website
+  - midplane.model_call
+  - midplane.tool_call
+  - midplane.approval
+allowed_attribute_keys:
+  - run_id
+  - episode_id
+  - thread_id
+  - source
+  - task_type
+  - role
+  - outcome
+  - node
+  - model_id
+  - tool_name
+  - approver_role
+  - latency_ms
+  - status
+  - status_code
+  - error_type
+  - score_version
+  - cost_usd
+  - contract_version
+  - input_tokens
+  - output_tokens
+  - cached_tokens
+forbidden_key_patterns:
+  - prompt
+  - completion
+  - secret
+  - token
+  - password
+  - authorization
+  - api_key
+  - brief
+  - handoff
+  - face
+  - voice
+  - recording
+  - likeness
+  - pii
+  - email
+  - phone
