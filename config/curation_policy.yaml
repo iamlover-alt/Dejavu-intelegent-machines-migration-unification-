@@ -1,0 +1,54 @@
+# Episode curation and human-acceptance policy v0.
+# See docs/architecture/episode-curation-policy-v0.md.
+#
+# Open Question #14 in docs/architecture/mid-plane.md: whether a human must
+# accept an episode into a training export, or a quality bar is sufficient.
+# This file answers fail-closed: a human must accept. quality_bar and hybrid
+# are defined so they can be chosen later. They are not the default.
+#
+# min_quality_score and borderline_min_quality_score stay null until William
+# confirms the numbers. null is not a score, a pass mark, or an implied 0.5.
+# allowed_score_versions stays empty until William confirms which scorers
+# may feed a quality bar. An empty list is unconfirmed, not allow-all.
+#
+# Curation eligibility is necessary but never sufficient. A pass here does
+# not authorize training export. Qualified-lawyer sign-off, consent for
+# face/voice/recording/likeness, and pre-export redaction still apply.
+# MIDPLANE_EPISODE_CURATION defaults off. This file does not enable export.
+schema_version: "curation-policy/v0"
+policy_version: "curation-policy-v0"
+default_mode: "human_required"
+fail_closed: true
+require_legal_signoff: true
+require_redaction_passed: true
+always_require_human_data_classes:
+  - face
+  - likeness
+  - recording
+  - voice
+always_require_human_sources:
+  - clearance
+  - trading
+allowed_score_versions: []
+reviewer_allowlist: []
+sources:
+  dev_guild:
+    mode: "human_required"
+    min_quality_score: null
+    borderline_min_quality_score: null
+    allowed_score_versions: []
+  app:
+    mode: "human_required"
+    min_quality_score: null
+    borderline_min_quality_score: null
+    allowed_score_versions: []
+  trading:
+    mode: "human_required"
+    min_quality_score: null
+    borderline_min_quality_score: null
+    allowed_score_versions: []
+  clearance:
+    mode: "human_required"
+    min_quality_score: null
+    borderline_min_quality_score: null
+    allowed_score_versions: []
