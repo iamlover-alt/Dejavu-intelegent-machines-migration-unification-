@@ -17,7 +17,7 @@ The [first vertical slice](first-slice.md) builds one path through this architec
 | Trading authority | A tool calls the external trading control service. That service enforces paper mode, hard limits, and the kill switch. Model confidence is only a routing signal. |
 | First worker | `code_review`, specified in the [first slice](first-slice.md). |
 | Slice quality score | A stub. The rubric replaces it later. |
-| Observability | One trace per run, metrics aggregated from the same measurements the episode stores, and a per-run cost on the episode. |
+| Observability | One trace per run, metrics aggregated from the same measurements the episode stores, and a per-run cost on the episode. The cost contract is [per-run cost](run-cost.md). |
 
 > RECONCILE with `langgraph_nodes_pseudocode.py`
 >
@@ -231,9 +231,11 @@ Operators and the episode store see the same run.
 
 - **Traces.** One root span per run, a child span per node, and child spans per model call and tool call. Attributes include `run_id`, `thread_id`, `source`, role, and model id. `episode_writer` persists the ordered events as the episode trace, so the training record survives the tracing backend's retention.
 - **Metrics.** Counters and histograms for run count, run latency, run cost, model-call count, tool errors, escalations, and quality score. Labels are `source`, role, and outcome where the measurement has them.
-- **Per-run cost.** The worker accumulates token counts and a monetary total when the provider reports a price. `episode_writer` stores that total on the episode. The run-cost metric for that `run_id` is the same number.
+- **Per-run cost.** [Per-run cost](run-cost.md) is the contract. `midplane/cost.py` prices usage records from `config/price_table.yaml` and returns token totals, a USD `Decimal` (or null when a model is unknown or the rate is still `PLACEHOLDER`), and `cost_breakdown`. `episode_writer` does not store that object yet. [Pull request #27](https://github.com/iamlover-alt/Dejavu-intelegent-machines-migration-unification-/pull/27) owns the episode schema. After it merges, the follow-up writes `cost_usd`, `cost_breakdown`, and `price_table_version` into the existing `cost` jsonb. `midplane_run_cost` for that `run_id` is the same `cost_usd` when it is non-null, and it is not emitted as zero when the cost is null.
 
 Illustrative metric names, so dashboards and tests have a target: `midplane_run_total`, `midplane_run_latency_ms`, `midplane_run_cost`, `midplane_model_call_total`, `midplane_tool_error_total`, `midplane_escalation_total`, `midplane_quality_score`.
+
+Cost attributes added on the model-call span and the run span, names only: `cost_usd`, `price_table_version`, `input_tokens`, `output_tokens`, `cached_tokens`. They sit with `run_id`, `thread_id`, `source`, `role`, and `model_id`. The collector is still unresolved.
 
 > RECONCILE with `integration_guide.md` if it already names the collector, the span schema, or the metric names.
 >
@@ -287,4 +289,5 @@ Questions none of those artifacts are known to answer. Platform Architect owns t
 
 - [README](../../README.md)
 - [First vertical slice](first-slice.md)
+- [Per-run cost](run-cost.md)
 - [90-day tracker](../plan/90-day-tracker.md)
