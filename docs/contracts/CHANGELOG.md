@@ -11,6 +11,7 @@ Snapshots live in `contracts/snapshots/`. They are the compatibility baseline.
 | `agents-v0.json` | `GET /v1/agents` rows (`id`, `name`, `kind`, `status`, `title`) |
 | `connectors-v0.json` | Connector name, kind, status, and `real_money` |
 | `clearance-states-v0.json` | Proposed Clearance run states, including `not_executed` |
+| `consent-record-v0.schema.json` | Internal stored consent record. `training_use` and `export_authorized` are const false. Includes `consent_text_version` and the supersession link |
 
 `openapi/midplane-v0.yaml` is the same document as the OpenAPI snapshot. CI fails if the served schema and that file differ. Regenerate both together.
 
@@ -51,3 +52,7 @@ python scripts/contract_diff.py --update
 This baseline is the contract shipped with the continuous-development branch. It adds client health, the open `clearance` task type, roster `id` and `kind`, and the approval queue. It adds internal readiness, the graph summary, retrieval (already present), and the ops outbox. No field that 0.1.0 clients already required was removed.
 
 Adding `not_executed` to the run status enum, the episode outcome enum, and the ops event type `midplane.run.not_executed` is additive. Existing `succeeded` and `run.completed` values stay. A Clearance run that never executes uses `not_executed` and `midplane.run.not_executed`, not `succeeded`.
+
+## Consent record v0
+
+`consent-record-v0.schema.json` is an internal schema for a stored consent row. It is not a client path. `training_use` and `export_authorized` are `const: false`. A consent record does not authorize training or export. The gate that reads it is specified in [the consent recorder](../architecture/consent-recorder.md).

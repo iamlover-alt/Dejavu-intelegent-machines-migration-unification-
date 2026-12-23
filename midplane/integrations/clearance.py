@@ -30,7 +30,22 @@ DESK_ACTION_DEFAULTS = {
 }
 # Faces, voices, recordings, and desks that can generate or alter people.
 # kling, runway, and sadtalker stay here until that list is reviewed.
-CONSENT_DESKS = frozenset({"deepswap", "eleven", "did", "cleanup", "otter", "sadtalker", "kling", "runway"})
+CONSENT_DESK_ORDER = (
+    "deepswap",
+    "eleven",
+    "did",
+    "cleanup",
+    "otter",
+    "sadtalker",
+    "kling",
+    "runway",
+)
+CONSENT_DESKS = frozenset(CONSENT_DESK_ORDER)
+CONSENT_MODALITIES = ("face", "voice", "recording", "likeness")
+CONSENT_METHODS = ("esign", "client_attestation")
+# A stored consent record never sets these. The clearance output hard-codes false.
+CONSENT_AUTHORIZES_TRAINING = False
+CONSENT_AUTHORIZES_EXPORT = False
 # A subject or scope with one of these values does not identify a person or a use.
 _CONSENT_WILDCARDS = frozenset({"anyone", "anybody", "everyone", "everybody", "anything", "any", "all", "*", "whatever"})
 # Reviewed desks that do not count as spend. Empty until a review adds one.
@@ -278,8 +293,38 @@ def consent_wildcard(value: str) -> bool:
     return value.strip().lower() in _CONSENT_WILDCARDS
 
 
-def consent_declaration(flags: Mapping) -> tuple[tuple[str, ...], str, str | None]:
-    """Subject or subjects, plus one scope, declared on the step. Not a consent record."""
+def _declared_modalities(flags: Mapping) -> tuple[str, ...]:
+    """Modalities named on the step. ``modality`` and ``modalities`` are one set."""
+
+    items: list[object] = []
+    raw_many = flags.get("modalities")
+    raw_one = flags.get("modality")
+    if isinstance(raw_many, str):
+        items.append(raw_many)
+    elif isinstance(raw_many, (list, tuple)):
+        items.extend(raw_many)
+    if isinstance(raw_one, (list, tuple)):
+        items.extend(raw_one)
+    elif raw_one is not None:
+        items.append(raw_one)
+    found: list[str] = []
+    for item in items:
+        text = str(item or "").strip().lower()
+        if text and text not in found:
+            found.append(text)
+    return tuple(found)
+
+
+def consent_declaration(
+    flags: Mapping,
+) -> tuple[tuple[str, ...], str, tuple[str, ...], str | None, str | None]:
+    """Subjects, one scope, the modality set, and the consent-text version.
+
+    The set is ``face``, ``voice``, ``recording``, and ``likeness`` as separate
+    types. A step may require more than one. A store-backed recorder requires
+    a row for every named type and the named text version. The test double
+    does not. A wildcard is refused here, before any recorder is asked.
+    """
 
     raw = flags.get("subjects", flags.get("subject"))
     if isinstance(raw, str):
@@ -289,11 +334,22 @@ def consent_declaration(flags: Mapping) -> tuple[tuple[str, ...], str, str | Non
     else:
         subjects = ()
     scope = str(flags.get("scope") or "").strip()
+    modalities = _declared_modalities(flags)
+    raw_version = flags.get("consent_text_version")
+    if raw_version is None or not str(raw_version).strip():
+        text_version = None
+    else:
+        text_version = str(raw_version).strip()
     if not subjects or not scope:
-        return subjects, scope, "a consent-gated step must declare its subject and scope"
-    if any(consent_wildcard(item) for item in subjects) or consent_wildcard(scope):
-        return subjects, scope, "consent subject and scope cannot be a wildcard"
-    return subjects, scope, None
+        return subjects, scope, modalities, text_version, "a consent-gated step must declare its subject and scope"
+    wildcard = any(consent_wildcard(item) for item in subjects) or consent_wildcard(scope)
+    if any(consent_wildcard(item) for item in modalities):
+        wildcard = True
+    if text_version is not None and consent_wildcard(text_version):
+        wildcard = True
+    if wildcard:
+        return subjects, scope, modalities, text_version, "consent subject and scope cannot be a wildcard"
+    return subjects, scope, modalities, text_version, None
 
 
 class FakeConsentRecorder:
@@ -341,7 +397,88 @@ def _recorded_consent(
         return None
     if record.agent_id != agent_id or record.subject != subject or record.scope != scope or record.digest != digest:
         return None
+    if consent_wildcard(record.subject) or consent_wildcard(record.scope):
+        return None
     return record
+
+
+def _no_training_authorization() -> dict:
+    """Literals. A request cannot set these, and a consent row cannot either."""
+
+    if CONSENT_AUTHORIZES_TRAINING is not False or CONSENT_AUTHORIZES_EXPORT is not False:
+        raise RuntimeError("consent cannot authorize training or export")
+    return {
+        "consent_authorizes_training": False,
+        "consent_authorizes_export": False,
+    }
+
+
+def _one_subject_matches(
+    recorder: ConsentRecorder,
+    *,
+    agent_id: str,
+    digest: str,
+    subject: str,
+    scope: str,
+    modality: str | None,
+    consent_text_version: str | None,
+) -> bool:
+    """Store recorders answer ``verify_for_step``. The test double stays digest-bound.
+
+    A store error, a wildcard, a missing text version, or a modality outside
+    the four names does not let the step through.
+    """
+
+    verify = getattr(recorder, "verify_for_step", None)
+    if callable(verify):
+        try:
+            return (
+                verify(
+                    agent_id=agent_id,
+                    subject=subject,
+                    scope=scope,
+                    modality=modality,
+                    consent_text_version=consent_text_version,
+                )
+                is not None
+            )
+        except Exception:
+            logger.exception("consent verify failed closed for %s", agent_id)
+            return False
+    if modality is not None and modality not in CONSENT_MODALITIES:
+        return False
+    return _recorded_consent(recorder, agent_id=agent_id, digest=digest, subject=subject, scope=scope) is not None
+
+
+def _all_subjects_match(
+    recorder: ConsentRecorder | None,
+    *,
+    agent_id: str,
+    digest: str,
+    subjects: tuple[str, ...],
+    scope: str,
+    modalities: tuple[str, ...],
+    consent_text_version: str | None,
+) -> bool:
+    """Every subject needs an active row for every required modality."""
+
+    if recorder is None or not subjects:
+        return False
+    required: tuple[str | None, ...] = modalities if modalities else (None,)
+    matched = True
+    for subject in subjects:
+        for modality in required:
+            if not _one_subject_matches(
+                recorder,
+                agent_id=agent_id,
+                digest=digest,
+                subject=subject,
+                scope=scope,
+                modality=modality,
+                consent_text_version=consent_text_version,
+            ):
+                matched = False
+    return matched
 
 
 def _as_bool(value: object) -> bool:
@@ -421,19 +558,17 @@ def perform_clearance(
         else:
             step_state = "step_completed"
             if classification["needs_consent"]:
-                subjects, scope, binding_error = consent_declaration(flags)
+                subjects, scope, modalities, text_version, binding_error = consent_declaration(flags)
                 if binding_error:
                     return _failed(events, recorded, f"{step.agent_id}: {binding_error}")
-                matched = recorder is not None and all(
-                    _recorded_consent(
-                        recorder,
-                        agent_id=step.agent_id,
-                        digest=digest,
-                        subject=subject,
-                        scope=scope,
-                    )
-                    is not None
-                    for subject in subjects
+                matched = _all_subjects_match(
+                    recorder,
+                    agent_id=step.agent_id,
+                    digest=digest,
+                    subjects=subjects,
+                    scope=scope,
+                    modalities=modalities,
+                    consent_text_version=text_version,
                 )
                 if not matched:
                     if recorder is None or mode == "block":
@@ -526,6 +661,7 @@ def perform_clearance(
         "transport_order": ["cli-stdout", "http"],
         "approval_ids": approval_ids,
     }
+    output.update(_no_training_authorization())
     run_outcome = "not_executed" if not executes else "success"
     return ClearanceExecution(output=output, step_events=tuple(events), error=None, outcome=run_outcome)
 
@@ -539,6 +675,8 @@ def _failed(events: list[dict], recorded: list[dict], message: str) -> Clearance
             "steps": recorded,
             "files": [],
             "transport": "tbd",
+            "consent_authorizes_training": False,
+            "consent_authorizes_export": False,
         },
         step_events=tuple(events),
         error=message,
