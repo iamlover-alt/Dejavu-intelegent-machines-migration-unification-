@@ -141,9 +141,23 @@ final class MockRailClientTests: XCTestCase {
 
         do {
             _ = try await client.createMobileToken(email: "jordan.hale@rail.test", code: "000000", deviceName: "iPhone")
-            XCTFail("expected invalid_link")
+            XCTFail("expected invalid_code")
         } catch let failure as RailFailure {
-            XCTAssertEqual(failure.code, "invalid_link")
+            XCTAssertEqual(failure.code, "invalid_code")
+            XCTAssertEqual(failure.statusCode, 401)
+        }
+        do {
+            _ = try await client.createMobileToken(email: "nobody@rail.test", code: MockRailClient.exampleCode, deviceName: nil)
+            XCTFail("expected the same invalid_code for an unknown email")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.code, "invalid_code")
+            XCTAssertEqual(failure.statusCode, 401)
+        }
+        do {
+            _ = try await client.createMobileToken(email: "jordan.hale@rail.test", code: "12345", deviceName: nil)
+            XCTFail("expected invalid_body")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.code, "invalid_body")
             XCTAssertEqual(failure.statusCode, 400)
         }
         do {
@@ -159,6 +173,59 @@ final class MockRailClientTests: XCTestCase {
             XCTFail("expected not_found")
         } catch let failure as RailFailure {
             XCTAssertEqual(failure.code, "not_found")
+        }
+    }
+
+    func testMobileTokenDeviceNameIsOptional() async throws {
+        let client = MockRailClient()
+        let withoutName = try await client.createMobileToken(
+            email: "jordan.hale@rail.test",
+            code: MockRailClient.exampleCode,
+            deviceName: nil
+        )
+        XCTAssertEqual(withoutName.tokenId, MockRailClient.mockTokenId)
+        let blankName = try await client.createMobileToken(
+            email: "jordan.hale@rail.test",
+            code: MockRailClient.exampleCode,
+            deviceName: "  "
+        )
+        XCTAssertEqual(blankName.token, MockRailClient.mockToken)
+    }
+
+    func testMobileTokenBadInputIsNotCountedAsAnAttempt() async throws {
+        let client = MockRailClient()
+        for _ in 0..<6 {
+            do {
+                _ = try await client.createMobileToken(email: "jordan.hale@rail.test", code: "abc", deviceName: nil)
+                XCTFail("expected invalid_body")
+            } catch let failure as RailFailure {
+                XCTAssertEqual(failure.code, "invalid_body")
+            }
+        }
+        let issued = try await client.createMobileToken(
+            email: "jordan.hale@rail.test",
+            code: MockRailClient.exampleCode,
+            deviceName: nil
+        )
+        XCTAssertEqual(issued.token, MockRailClient.mockToken)
+    }
+
+    func testMobileTokenRateLimitsTheSixthAttempt() async throws {
+        let client = MockRailClient()
+        for _ in 0..<5 {
+            do {
+                _ = try await client.createMobileToken(email: "jordan.hale@rail.test", code: "000000", deviceName: nil)
+                XCTFail("expected invalid_code")
+            } catch let failure as RailFailure {
+                XCTAssertEqual(failure.code, "invalid_code")
+            }
+        }
+        do {
+            _ = try await client.createMobileToken(email: "jordan.hale@rail.test", code: MockRailClient.exampleCode, deviceName: nil)
+            XCTFail("expected rate_limited")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.code, "rate_limited")
+            XCTAssertEqual(failure.statusCode, 429)
         }
     }
 }

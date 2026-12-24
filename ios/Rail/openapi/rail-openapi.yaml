@@ -13,8 +13,12 @@ info:
 
     Authenticate with the `rail_session` HttpOnly cookie or
     `Authorization: Bearer <token>`. Admin-issued automation tokens act as the
-    creating admin. The per-user mobile token and mid-plane event ingress
-    operations are tagged `x-status: proposed` and are not built yet.
+    creating admin. A per-user mobile token from `POST /api/auth/mobile-token`
+    is a Bearer secret backed by a Session row and acts as that user.
+    Mid-plane event ingress is tagged `x-status: proposed` and is not built yet.
+    `POST /api/auth/mobile-token` is built on ops-hub PR #1 (branch
+    feat/mobile-token, head 5b4b450) and tagged `x-status: pending-merge`. It is
+    not merged or deployed, so the live server does not serve it yet.
   license:
     name: Proprietary
     identifier: LicenseRef-UNLICENSED
@@ -28,11 +32,10 @@ tags:
     description: Public liveness and database check.
   - name: Auth
     description: |
-      Magic-link and cookie session routes, plus (proposed) per-user mobile
-      tokens. There is no REST endpoint to redeem the 6-digit code. The login
-      page uses the Next.js server action `redeemSignInCodeAction`, which calls
-      `redeemSignInCode(email, code)`. The proposed `POST /api/auth/mobile-token`
-      is the intended native-app replacement.
+      Magic-link and cookie session routes, plus per-user mobile tokens.
+      The login page uses the Next.js server action `redeemSignInCodeAction`,
+      which calls `redeemSignInCode(email, code)`. Native clients redeem the
+      same code with `POST /api/auth/mobile-token`.
   - name: Requests
     description: Intake, routing, comments, and approvals.
   - name: Reports
@@ -262,28 +265,37 @@ paths:
 
   /api/auth/mobile-token:
     post:
+      x-status: pending-merge
       operationId: createMobileToken
       tags: [Auth]
       summary: Exchange a 6-digit code for a per-user bearer token
       description: |
-        Proposed (not built). Verifies the 6-digit sign-in code with the same
-        rules as `redeemSignInCode` (fields `email` and `code`, 20-minute
-        lifetime, independent of the magic link, max 5 attempts) and issues a
-        long-lived per-user bearer token backed by a Session row. The token is
-        hashed at rest, valid until revoked, listed and revocable under
-        Sessions, consistent with Rail's no-auto-logout rule. `device_name` is
-        stored on that session the way `userAgent` is today.
+        Public. Verifies the 6-digit sign-in code with the same rules as
+        `redeemSignInCode` (fields `email` and `code`, 20-minute lifetime,
+        independent of the magic link, one-time, max 5 attempts, counted in
+        `AuthRateLimit`) and issues a long-lived per-user bearer token backed
+        by a Session row. The token is hashed at rest, has no `expiresAt`, and
+        stays valid until revoked. It is listed and revocable under Sessions,
+        not under admin `/api/tokens`, consistent with Rail's no-auto-logout
+        rule. Optional `device_name` is stored on that session's `userAgent`.
+        The response does not set or clear the `rail_session` cookie and does
+        not revoke any other session.
 
         Response is `{ "data": { "token", "tokenId", "user" } }`. `token` is
         the secret (returned once). `tokenId` is the Session `id`. `user`
-        matches `publicUser`. Shipping this also means accepting that session
-        token as `Authorization: Bearer` (today Bearer only matches admin
-        `ApiToken` rows).
+        matches `publicUser`. Cookie-or-Bearer routes accept this secret as
+        `Authorization: Bearer`. Admin automation tokens (`rail_…`) are
+        unchanged.
 
-        The device revokes itself with the existing `DELETE /api/sessions/{tokenId}`
+        The same error body is returned for an unknown email and for a wrong,
+        expired, or already-used code, so the response does not reveal whether
+        the address is on the roster. A code that is not six digits is
+        `400` `invalid_body` and is not counted as an attempt.
+
+        The device revokes itself with `DELETE /api/sessions/{tokenId}`
         (the session owner or an admin). `POST /api/auth/logout` does not
-        apply; it only reads the `rail_session` cookie.
-      x-status: proposed
+        apply; it only reads the `rail_session` cookie. `GET /api/sessions`
+        sets `current` only for the cookie session. CORS is not enabled.
       security: []
       requestBody:
         required: true
@@ -314,23 +326,41 @@ paths:
                     title: Account manager
                     active: true
         "400":
-          description: Invalid or expired code (`invalid_link`).
+          description: Bad input (`invalid_body` or `invalid_json`). A missing email, a non-string field, or a code that is not six digits.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                error:
+                  code: invalid_body
+                  message: Email and a 6-digit code are required.
+        "401":
+          description: Invalid, expired, or already-used code (`invalid_code`). Same body when the email is not on the roster.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                error:
+                  code: invalid_code
+                  message: That code is invalid or has expired.
         "403":
-          description: Account is not active (`inactive`).
+          description: Account is not active (`inactive`). Returned only after the code matches.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "429":
-          description: Too many attempts (`rate_limited`).
+          description: Too many attempts (`rate_limited`). The sixth attempt inside the window, after five counted failures.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many sign-in attempts. Wait a few minutes and try again.
 
   /api/requests:
     get:
@@ -895,9 +925,10 @@ paths:
         Cookie or Bearer. Non-admins see only their own sessions, including
         revoked ones. Admins see everyone. Ordered by `revokedAt` ascending
         (active first) then `lastSeenAt` descending. The `current` flag is
-        true only for the cookie session on this request; a Bearer caller
-        (admin automation token today) gets `current: false` on every row
-        because `sessionToken` is only set for cookie auth.
+        true only for the cookie session on this request. A Bearer caller
+        (admin automation token or per-user mobile session token) gets
+        `current: false` on every row, because `sessionToken` is only set for
+        cookie auth. That keeps a bearer call from rewriting the 400-day cookie.
       security:
         - cookieSession: []
         - bearerAuth: []
@@ -940,10 +971,12 @@ paths:
         Returns `{ "data": { "revoked": true } }`. If the revoked row is the
         current cookie session, the `rail_session` cookie is cleared.
 
-        This is how a proposed mobile token device revokes itself: call this
-        path with `{id}` equal to the `tokenId` (Session id) returned by
-        `POST /api/auth/mobile-token`. `POST /api/auth/logout` cannot do this,
-        because it only reads the cookie.
+        This is how a mobile token device revokes itself: call this path with
+        `{id}` equal to the `tokenId` (Session id) returned by
+        `POST /api/auth/mobile-token`, and send that token as
+        `Authorization: Bearer`. `POST /api/auth/logout` cannot do this,
+        because it only reads the cookie. Revoking the mobile session does
+        not revoke any other session.
       security:
         - cookieSession: []
         - bearerAuth: []
@@ -951,7 +984,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: Session id (the proposed mobile `tokenId`).
+          description: Session id (the mobile token's `tokenId`).
           schema:
             type: string
       responses:
@@ -1068,7 +1101,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Admin-issued automation token (`rail_…`), which acts as the creating admin. Once built, a per-user mobile token from POST /api/auth/mobile-token is also a Bearer secret and is backed by a Session row.
+      description: Admin-issued automation token (`rail_…`), which acts as the creating admin, or a per-user mobile token from POST /api/auth/mobile-token, which is a Session secret and acts as that user. Bearer auth does not set or clear the rail_session cookie.
     railSignature:
       type: apiKey
       in: header
@@ -1547,6 +1580,7 @@ components:
           description: Always null. There is no idle timeout.
         userAgent:
           type: [string, "null"]
+          description: Browser user agent, or the mobile token's device_name when that was sent.
         ip:
           type: [string, "null"]
         current:
@@ -1752,8 +1786,7 @@ components:
     MobileTokenRequest:
       type: object
       additionalProperties: false
-      required: [email, code, device_name]
-      x-status: proposed
+      required: [email, code]
       properties:
         email:
           type: string
@@ -1762,20 +1795,18 @@ components:
         code:
           type: string
           pattern: '^\d{6}$'
-          description: Same field name as `redeemSignInCode`. 6-digit sign-in code.
+          description: Same field name as `redeemSignInCode`. 6-digit sign-in code. Spaces are ignored.
         device_name:
           type: string
-          minLength: 1
-          description: Stored on the session the way `userAgent` is today.
+          description: Optional. Stored on the session's `userAgent` (trimmed, 400 characters). Omitted or blank falls back to the request User-Agent.
     MobileTokenData:
       type: object
       additionalProperties: false
       required: [token, tokenId, user]
-      x-status: proposed
       properties:
         token:
           type: string
-          description: Long-lived per-user bearer secret, returned once. Same name as `redeemSignInCode`.
+          description: Long-lived per-user bearer secret, returned once. Hashed at rest on the Session row. Not an admin automation token.
         tokenId:
           type: string
           description: Session id of the device session. Pass this to `DELETE /api/sessions/{id}` to revoke the device.
@@ -1785,7 +1816,6 @@ components:
       type: object
       additionalProperties: false
       required: [data]
-      x-status: proposed
       properties:
         data:
           $ref: "#/components/schemas/MobileTokenData"

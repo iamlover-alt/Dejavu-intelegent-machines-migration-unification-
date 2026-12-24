@@ -70,7 +70,7 @@ final class LiveRailClientTests: XCTestCase {
 
     func testMobileTokenIsNotCalledWhileTheFlagIsOff() async throws {
         let transport = ScriptedRailTransport { _, _ in
-            XCTFail("the proposed endpoint should not be called")
+            XCTFail("the pending-merge endpoint should not be called")
             return (500, Data(), "application/json")
         }
         let client = LiveRailClient(
@@ -85,6 +85,70 @@ final class LiveRailClientTests: XCTestCase {
         }
         let sent = await transport.requests
         XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testMobileTokenInvalidCodeIs401() async throws {
+        let transport = ScriptedRailTransport { request, body in
+            XCTAssertEqual(request.method, .post)
+            XCTAssertEqual(request.path, "/api/auth/mobile-token")
+            XCTAssertNil(request.headerFields[.authorization])
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertEqual(json?["code"] as? String, "000000")
+            XCTAssertNil(json?["device_name"], "a blank device name is omitted")
+            let payload = #"{"error":{"code":"invalid_code","message":"That code is invalid or has expired."}}"#
+            return (401, Data(payload.utf8), "application/json")
+        }
+        let client = LiveRailClient(
+            configuration: RailConfiguration(mobileTokenExchangeEnabled: true),
+            transport: transport
+        )
+        do {
+            _ = try await client.createMobileToken(email: "alex.nguyen@rail.test", code: "000000", deviceName: "  ")
+            XCTFail("expected invalid_code")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.statusCode, 401)
+            XCTAssertEqual(failure.code, "invalid_code")
+        }
+        let sent = await transport.requests
+        XCTAssertEqual(sent.count, 1)
+    }
+
+    func testMobileTokenInvalidBodyIs400() async throws {
+        let transport = ScriptedRailTransport { _, body in
+            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            XCTAssertEqual(json?["device_name"] as? String, "William's iPhone")
+            let payload = #"{"error":{"code":"invalid_body","message":"Email and a 6-digit code are required."}}"#
+            return (400, Data(payload.utf8), "application/json")
+        }
+        let client = LiveRailClient(
+            configuration: RailConfiguration(mobileTokenExchangeEnabled: true),
+            transport: transport
+        )
+        do {
+            _ = try await client.createMobileToken(email: "alex.nguyen@rail.test", code: "12", deviceName: "William's iPhone")
+            XCTFail("expected invalid_body")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.statusCode, 400)
+            XCTAssertEqual(failure.code, "invalid_body")
+        }
+    }
+
+    func testMobileTokenRateLimitedIs429() async throws {
+        let transport = ScriptedRailTransport { _, _ in
+            let payload = #"{"error":{"code":"rate_limited","message":"Too many sign-in attempts. Wait a few minutes and try again."}}"#
+            return (429, Data(payload.utf8), "application/json")
+        }
+        let client = LiveRailClient(
+            configuration: RailConfiguration(mobileTokenExchangeEnabled: true),
+            transport: transport
+        )
+        do {
+            _ = try await client.createMobileToken(email: "alex.nguyen@rail.test", code: "482193", deviceName: nil)
+            XCTFail("expected rate_limited")
+        } catch let failure as RailFailure {
+            XCTAssertEqual(failure.statusCode, 429)
+            XCTAssertEqual(failure.code, "rate_limited")
+        }
     }
 
     func testSignOutDeletesTheSessionAndDoesNotCallLogout() async throws {

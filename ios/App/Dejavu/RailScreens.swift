@@ -498,13 +498,13 @@ struct RailSettingsView: View {
             Form {
                 Section("Client") {
                     Text("Mock")
-                    Text("Rail stays on the mock until POST /api/auth/mobile-token ships. There is no live mode, and the app does not accept a pasted admin token.")
+                    Text("Rail stays on the mock until POST /api/auth/mobile-token is merged and deployed. There is no live mode, and the app does not accept a pasted admin token.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Section("Sign in") {
-                    Toggle("Call proposed POST /api/auth/mobile-token", isOn: $model.mobileTokenExchangeEnabled)
-                    Text("That endpoint is marked x-status: proposed and is not built. Leave this off. Sign-in collects an email and a 6-digit code, then stops.")
+                    Toggle("Call POST /api/auth/mobile-token", isOn: $model.mobileTokenExchangeEnabled)
+                    Text("That endpoint is marked x-status: pending-merge. The live server does not serve it until ops-hub PR #1 is merged and deployed. Leave this off until then. Sign-in collects an email and a 6-digit code, then stops.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button("Sign in") { showSignIn = true }

@@ -1,7 +1,8 @@
 import Foundation
 import RailAPI
 
-/// `POST /api/auth/mobile-token` is proposed. This is not a Rail error envelope.
+/// POST /api/auth/mobile-token is tagged x-status: pending-merge. The live server does not serve it
+/// until ops-hub PR #1 is merged and deployed. This is not a Rail error envelope.
 public struct ProposedOperation: Error, Equatable, Sendable, LocalizedError {
     public var operationID: String
     public var path: String
@@ -10,7 +11,7 @@ public struct ProposedOperation: Error, Equatable, Sendable, LocalizedError {
     public static let mobileToken = ProposedOperation(
         operationID: "createMobileToken",
         path: "/api/auth/mobile-token",
-        message: "POST /api/auth/mobile-token is marked x-status: proposed and is not called in this build."
+        message: "POST /api/auth/mobile-token is marked x-status: pending-merge and is not called in this build."
     )
 
     public var errorDescription: String? { message }

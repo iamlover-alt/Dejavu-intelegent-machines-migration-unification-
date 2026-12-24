@@ -522,15 +522,36 @@ public enum RailSignInLoader {
         }
         var actions: [RailSignInAction] = [.submitStarted]
         do {
-            let issued = try await client.createMobileToken(email: email, code: state.code, deviceName: state.deviceName)
+            let device = state.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let issued = try await client.createMobileToken(
+                email: email,
+                code: state.code,
+                deviceName: device.isEmpty ? nil : device
+            )
             actions.append(.succeeded(token: issued.token, tokenId: issued.tokenId, name: issued.user.name))
         } catch let proposed as ProposedOperation {
             actions.append(.proposed(proposed.message))
         } catch let failure as RailFailure {
-            actions.append(.failed(failure))
+            actions.append(.failed(signInFailure(failure)))
         } catch {
             actions.append(.failed(RailFailure(statusCode: nil, code: nil, message: error.localizedDescription)))
         }
         return actions
+    }
+
+    /// Plain wording for the sign-in screen. The status code and the Rail error code are kept.
+    static func signInFailure(_ failure: RailFailure) -> RailFailure {
+        var shown = failure
+        switch failure.code {
+        case "invalid_code":
+            shown.message = "That code is wrong or has expired. Check the 6 digits, or ask for a new code."
+        case "invalid_body":
+            shown.message = "Enter your email and the 6-digit code."
+        case "rate_limited":
+            shown.message = "Too many attempts. Wait a few minutes, then try again."
+        default:
+            break
+        }
+        return shown
     }
 }
