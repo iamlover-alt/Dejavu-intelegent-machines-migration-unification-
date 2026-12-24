@@ -1,0 +1,36 @@
+# Train/eval split policy and frozen eval-manifest contract v0.
+# See docs/architecture/train-eval-split-policy-v0.md.
+#
+# Open Question #11 in docs/architecture/mid-plane.md: train/eval split rule,
+# time-based or hash of run_id. This file answers per source. A single blanket
+# rule is insufficient across dev_guild, trading, and app.
+#
+# dev_guild and app default to hash_run_id so re-exports stay stable.
+# trading defaults to time_cutoff so a later paper-only research episode cannot
+# leak a future market regime into a past evaluation window.
+# trading.eval_since_utc stays null until an explicit UTC cutoff is configured.
+# A null cutoff is unconfigured, not an implied date. Assignment fails closed.
+#
+# MIDPLANE_SPLIT_POLICY_ENABLED defaults off. This file does not enable
+# training export. Qualified-lawyer sign-off, consent for face/voice/recording/
+# likeness, pre-export redaction, and curation/human-acceptance still apply.
+# Trading stays paper-only.
+policy_version: "train-eval-split-policy-v0"
+enabled_by_default: false
+buckets: 10000
+sources:
+  dev_guild:
+    rule: "hash_run_id"
+    eval_fraction: 0.2
+    seed: "dejavu-midplane-v0"
+  app:
+    rule: "hash_run_id"
+    eval_fraction: 0.2
+    seed: "dejavu-midplane-v0"
+  trading:
+    rule: "time_cutoff"
+    eval_since_utc: null
+    paper_only: true
+frozen_eval_manifest:
+  enforce_pinning: true
+  fail_on_leakage: true
