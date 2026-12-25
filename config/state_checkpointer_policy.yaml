@@ -1,0 +1,79 @@
+# LangGraph state and checkpointer policy v0.
+# See docs/architecture/state-checkpointer-contract-v0.md.
+#
+# enabled stays false. MIDPLANE_CHECKPOINTER_ENABLED is the runtime switch
+# and also defaults off. With the flag off, graph compilation keeps the
+# in-memory MemorySaver. This file does not authorize a live Postgres
+# connection, a training export, a trading-mode change, or a deploy.
+#
+# RECONCILE with langgraph_state_management.md. That artifact remains the
+# authority for frozen fields, reducers, and the checkpointer backend once
+# it is reconciled.
+schema_version: "state-checkpointer-policy/v0"
+policy_version: "state-checkpointer-v0"
+enabled: false
+fail_closed: true
+allowed_backends:
+  - memory
+  - sqlite
+  - postgres
+default_backend: memory
+environments:
+  local:
+    default_backend: memory
+    allow_memory: true
+    require_durable: false
+  test:
+    default_backend: memory
+    allow_memory: true
+    require_durable: false
+  production:
+    default_backend: postgres
+    allow_memory: false
+    require_durable: true
+memory_override_env: MIDPLANE_CHECKPOINTER_ALLOW_MEMORY
+backend_env: MIDPLANE_CHECKPOINTER_BACKEND
+sqlite_path_env: MIDPLANE_CHECKPOINTER_PATH
+postgres_dsn_env: MIDPLANE_CHECKPOINTER_DSN
+postgres_dsn_fallback_env: MIDPLANE_DATABASE_URL
+environment_env: MIDPLANE_ENV
+secret_field_denylist:
+  - authorization
+  - bearer
+  - api_key
+  - apikey
+  - access_token
+  - refresh_token
+  - token
+  - secret
+  - password
+  - private_key
+  - client_secret
+  - broker_key
+  - broker_secret
+  - broker_credentials
+  - alpaca_key
+  - alpaca_secret
+  - alpaca_api_key
+secret_field_patterns:
+  - "(?i).*api[_-]?key.*"
+  - "(?i).*secret.*"
+  - "(?i).*password.*"
+  - "(?i).*token.*"
+  - "(?i).*credential.*"
+  - "(?i).*broker.*"
+  - "(?i)^authorization$"
+  - "(?i)^bearer$"
+retention:
+  ttl_seconds: 86400
+  min_ttl_seconds: 300
+  max_ttl_seconds: 604800
+namespace:
+  keys:
+    - thread_id
+    - run_id
+  isolate_by:
+    - thread_id
+    - run_id
+  require_thread_id: true
+  fail_on_run_id_mismatch: true
